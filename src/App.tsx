@@ -44,6 +44,29 @@ interface PWASpec {
 
 const PRESET_APKS = [
   {
+    id: 'jurisacte',
+    name: 'JurisActe Legal Suite APK',
+    packageName: 'com.jurisacte.legal.suite.apk',
+    size: '34.2 MB',
+    version: '2.5.0',
+    description: 'Manage legal acts, draft contracts, and review case files securely with full offline access. Designed for legal professionals who need instant, reliable access to critical documents anywhere.',
+    spec: {
+      name: 'JurisActe Legal Suite',
+      short_name: 'JurisActe',
+      description: 'Manage legal acts, draft contracts, and review case files securely with full offline access. Designed for legal professionals who need instant, reliable access to critical documents anywhere.',
+      theme_color: '#1e3a8a',
+      background_color: '#f8fafc',
+      display: 'fullscreen',
+      start_url: '/',
+      scope: '/',
+      suggestedIconEmoji: '⚖️',
+      suggestedCategory: 'Productivity & Legal',
+      features: ['Coffre-fort d\'actes hors-ligne', 'Recherche juridique instantanée', 'Chiffrement local des dossiers', 'Synchronisation automatique'],
+      sampleCode: 'legal_suite',
+      customJs: 'console.log("JurisActe Legal Suite PWA ready");'
+    }
+  },
+  {
     id: 'fitpro',
     name: 'CyberFit Tracker APK',
     packageName: 'com.cyberfit.mobile.apk',
@@ -168,9 +191,11 @@ export default function App() {
 
   const handleCustomApkUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customApkName) return;
+    if (!customApkName.trim()) return;
 
     setIsAnalyzing(true);
+    let analyzedSpec: Partial<PWASpec> | null = null;
+
     try {
       const res = await fetch('/api/analyze-apk', {
         method: 'POST',
@@ -180,31 +205,54 @@ export default function App() {
           description: customApkDesc,
         }),
       });
-      const data = await res.json();
-      if (data.success && data.pwaSpec) {
-        setSpec({
-          name: data.pwaSpec.name || customApkName,
-          short_name: data.pwaSpec.short_name || customApkName.slice(0, 10),
-          description: data.pwaSpec.description || customApkDesc || 'Converted Android APK to PWA',
-          theme_color: data.pwaSpec.theme_color || '#2563eb',
-          background_color: data.pwaSpec.background_color || '#ffffff',
-          display: data.pwaSpec.display || 'standalone',
-          start_url: '/',
-          scope: '/',
-          suggestedIconEmoji: data.pwaSpec.suggestedIconEmoji || '📱',
-          suggestedCategory: data.pwaSpec.suggestedCategory || 'Utilities',
-          features: data.pwaSpec.features || ['Offline Caching', 'Fast Launch'],
-          sampleCode: data.pwaSpec.sampleCode || 'custom_app',
-          customJs: data.pwaSpec.customJs || '',
-        });
-        setActiveTab('config');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.pwaSpec) {
+          analyzedSpec = data.pwaSpec;
+        }
       }
-    } catch (err) {
-      console.error(err);
-      alert('Erreur lors de l’analyse de l’APK.');
-    } finally {
-      setIsAnalyzing(false);
+    } catch {
+      // Static or offline mode on GitHub Pages
     }
+
+    const appNameClean = customApkName.trim();
+    const shortNameClean = appNameClean.split(' ')[0] || appNameClean.slice(0, 12);
+    const combined = (appNameClean + ' ' + customApkDesc).toLowerCase();
+
+    const isLegal = /juris|acte|droit|avocat|notaire|legal|law|contract|tribunal/i.test(combined);
+    const isHealth = /fit|sport|sante|health|workout|run|gym/i.test(combined);
+    const isCrypto = /crypto|bank|finance|wallet|argent|money|bourse/i.test(combined);
+    const isGame = /game|jeu|arcade|play|retro/i.test(combined);
+
+    const themeColor = analyzedSpec?.theme_color || (isLegal ? '#1e3a8a' : isHealth ? '#10b981' : isCrypto ? '#f59e0b' : isGame ? '#ec4899' : '#2563eb');
+    const bg = analyzedSpec?.background_color || (isLegal ? '#f8fafc' : isHealth ? '#0f172a' : isCrypto ? '#090d16' : '#ffffff');
+    const emoji = analyzedSpec?.suggestedIconEmoji || (isLegal ? '⚖️' : isHealth ? '🏃' : isCrypto ? '🪙' : isGame ? '🕹️' : '⚡');
+    const category = analyzedSpec?.suggestedCategory || (isLegal ? 'Productivity & Legal' : isHealth ? 'Health & Fitness' : isCrypto ? 'Finance' : isGame ? 'Games' : 'Productivity');
+    const display = (analyzedSpec?.display || (isLegal ? 'fullscreen' : 'standalone')) as 'standalone' | 'fullscreen' | 'minimal-ui' | 'browser';
+
+    setSpec({
+      name: analyzedSpec?.name || appNameClean,
+      short_name: analyzedSpec?.short_name || shortNameClean,
+      description: analyzedSpec?.description || (customApkDesc.trim() || `Application PWA installable et optimisée convertie à partir de ${appNameClean}.`),
+      theme_color: themeColor,
+      background_color: bg,
+      display,
+      start_url: '/',
+      scope: '/',
+      suggestedIconEmoji: emoji,
+      suggestedCategory: category,
+      features: analyzedSpec?.features || [
+        'Accès sécurisé hors-ligne (Offline vault)',
+        'Mise en cache intelligente Service Worker',
+        'Lancement instantané sur écran d\'accueil',
+        'Synchronisation en arrière-plan'
+      ],
+      sampleCode: analyzedSpec?.sampleCode || 'custom_pwa',
+      customJs: analyzedSpec?.customJs || `console.log("${appNameClean} PWA ready");`,
+    });
+
+    setIsAnalyzing(false);
+    setActiveTab('config');
   };
 
   const handleAiSubmit = async (e: React.FormEvent) => {
@@ -225,15 +273,27 @@ export default function App() {
           currentSpec: spec,
         }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setAiChatLog((prev) => [...prev, { role: 'assistant', text: data.response }]);
-      } else {
-        setAiChatLog((prev) => [...prev, { role: 'assistant', text: 'Désolé, une erreur est survenue.' }]);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.response) {
+          setAiChatLog((prev) => [...prev, { role: 'assistant', text: data.response }]);
+          setIsAiLoading(false);
+          return;
+        }
       }
-    } catch (err) {
-      setAiChatLog((prev) => [...prev, { role: 'assistant', text: 'Erreur réseau avec l’IA.' }]);
-    } finally {
+      throw new Error('Static fallback');
+    } catch {
+      // Smart static assistant response when deployed on static host
+      let reply = `Votre PWA "${spec.name}" est configurée pour fonctionner hors-ligne avec un affichage en mode ${spec.display} et la couleur de thème ${spec.theme_color}. Vous pouvez exporter le manifeste et le Service Worker depuis l'onglet "Code & Export".`;
+      const q = userText.toLowerCase();
+      if (q.includes('manifest') || q.includes('icone') || q.includes('icon')) {
+        reply = `Pour votre manifeste PWA, les icônes 192x192 et 512x512 maskable sont configurées avec le nom "${spec.name}" et short_name "${spec.short_name}". Rendez-vous dans l'onglet "Code & Export" pour copier le fichier manifest.webmanifest.`;
+      } else if (q.includes('cache') || q.includes('offline') || q.includes('service worker') || q.includes('sw')) {
+        reply = `Le Service Worker de "${spec.name}" utilise Workbox avec stratégie CacheFirst pour les ressources graphiques et NetworkFirst pour les requêtes dynamiques, assurant un fonctionnement fluide même sans connexion.`;
+      } else if (q.includes('installation') || q.includes('install') || q.includes('ios') || q.includes('android')) {
+        reply = `Pour installer votre PWA sur Android, Chrome affiche automatiquement la bannière d'installation. Sur iOS/Safari, appuyez sur le bouton Partager puis "Sur l'écran d'accueil". Consultez l'onglet "Simulateur & Aperçu Mobile" pour le guide interactif !`;
+      }
+      setAiChatLog((prev) => [...prev, { role: 'assistant', text: reply }]);
       setIsAiLoading(false);
     }
   };
