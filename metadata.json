@@ -1,0 +1,6 @@
+{
+  "name": "APK2PWA Studio",
+  "description": "Transform Android APK concepts and files into installable Progressive Web Apps with manifest generation, service worker caching, and Gemini AI analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
