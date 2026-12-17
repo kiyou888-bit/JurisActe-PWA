@@ -60,7 +60,10 @@ Return a valid JSON object with the following fields:
         },
       });
 
-      const jsonText = interaction.output_text?.trim() || '{}';
+      let jsonText = interaction.output_text?.trim() || '{}';
+      if (jsonText.startsWith('```')) {
+        jsonText = jsonText.replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/\s*```$/, '');
+      }
       const pwaSpec = JSON.parse(jsonText);
       res.json({ success: true, pwaSpec });
     } catch (error: any) {
