@@ -23,8 +23,10 @@ import {
   SmartphoneNfc,
   QrCode,
   CheckSquare,
-  Award
+  Award,
+  ExternalLink
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 
 interface PWASpec {
   name: string;
@@ -173,6 +175,39 @@ export default function App() {
   const [simOnline, setSimOnline] = useState<boolean>(true);
   const [simInstalled, setSimInstalled] = useState<boolean>(false);
   const [showIOSModal, setShowIOSModal] = useState<boolean>(false);
+  const [qrUrl, setQrUrl] = useState<string>(() => {
+    if (typeof window !== 'undefined' && window.location.origin.includes('github.io')) {
+      return `${window.location.origin}${window.location.pathname}`;
+    }
+    return 'https://kiyou888-bit.github.io/JurisActe-PWA/';
+  });
+
+  const handleDownloadQrPng = () => {
+    const svg = document.getElementById('pwa-qr-svg');
+    if (!svg) return;
+    const svgData = new XMLSerializer().serializeToString(svg);
+    const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 512;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const pngUrl = canvas.toDataURL('image/png');
+        const link = document.createElement('a');
+        link.href = pngUrl;
+        link.download = `${spec.short_name.toLowerCase().replace(/[^a-z0-9]/gi, '-') || 'pwa'}-qrcode.png`;
+        link.click();
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  };
 
   // AI Chat state
   const [aiPrompt, setAiPrompt] = useState<string>('');
@@ -1086,29 +1121,65 @@ registerRoute(
               <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl text-center space-y-4 flex flex-col justify-between">
                 <div>
                   <h3 className="font-semibold text-base text-white mb-1">Installer sur votre Téléphone</h3>
-                  <p className="text-xs text-slate-400">Scannez ce QR Code avec l'appareil photo de votre smartphone pour ouvrir l'application.</p>
+                  <p className="text-xs text-slate-400">Scannez ce QR Code généré localement avec l'appareil photo de votre smartphone.</p>
                 </div>
 
                 <div className="bg-white p-3 rounded-2xl inline-block mx-auto shadow-xl border-2 border-blue-500/30">
-                  <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
-                      typeof window !== 'undefined' && window.location.origin.includes('github.io')
-                        ? window.location.href
-                        : 'https://kiyou888-bit.github.io/JurisActe-PWA/'
-                    )}`}
-                    alt="QR Code JurisActe PWA"
-                    className="h-44 w-44 rounded-lg block mx-auto"
+                  <QRCodeSVG
+                    id="pwa-qr-svg"
+                    value={qrUrl.trim() || 'https://kiyou888-bit.github.io/JurisActe-PWA/'}
+                    size={200}
+                    bgColor="#ffffff"
+                    fgColor="#000000"
+                    level="M"
+                    includeMargin={true}
                   />
                 </div>
 
-                <div className="pt-1 space-y-1">
-                  <div className="text-[11px] font-mono text-emerald-400 break-all bg-slate-950 p-2 rounded-lg border border-slate-800">
-                    {typeof window !== 'undefined' && window.location.origin.includes('github.io')
-                      ? window.location.href
-                      : 'https://kiyou888-bit.github.io/JurisActe-PWA/'}
+                <div className="pt-1 space-y-2.5 text-left">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-400 mb-1">URL encodée dans le QR Code :</label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="url"
+                        value={qrUrl}
+                        onChange={(e) => setQrUrl(e.target.value)}
+                        placeholder="https://..."
+                        className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-emerald-400 focus:outline-none focus:border-blue-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard(qrUrl, 'qr-url')}
+                        title="Copier le lien"
+                        className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs flex items-center gap-1 transition"
+                      >
+                        {copiedCode === 'qr-url' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
                   </div>
-                  <span className="text-[11px] text-slate-400 block pt-1">
-                    📱 Ouvrez l'appareil photo de votre iPhone ou Android, visez le QR Code et touchez le lien qui s'affiche !
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDownloadQrPng}
+                      className="flex-1 bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Télécharger PNG</span>
+                    </button>
+                    <a
+                      href={qrUrl.trim() || 'https://kiyou888-bit.github.io/JurisActe-PWA/'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Ouvrir le lien</span>
+                    </a>
+                  </div>
+
+                  <span className="text-[11px] text-slate-400 block text-center pt-1">
+                    📱 Ouvrez l'appareil photo de votre iPhone ou Android et visez le carré blanc.
                   </span>
                 </div>
               </div>
