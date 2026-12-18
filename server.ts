@@ -182,20 +182,11 @@ Return a valid JSON object with the following fields:
 Ta mission est d'analyser intelligemment les actes juridiques existants et les clauses-types retenues afin de CONSTRUIRE UN MODÈLE STANDARD RÉUTILISABLE, structuré en Markdown propre et prêt à être rempli ou téléchargé.
 
 Règles impératives :
-1. Respecte strictement la progression procédurale complète d'un acte de bout en bout selon sa nature :
-   - 1) En-tête & Juridiction (République, Cour/Tribunal, Pourvoi/Dossier N°, Intitulé de l'acte)
-   - 2) Désignation des parties (POUR / CONTRE ou Comparution avec Conseils / RCCM)
-   - 3) Visas procéduraux & Rappel des faits et de la procédure
-   - 4) En la forme (recevabilité, délais, consignation ou exceptions)
-   - 5) Au fond (moyens de droit et discussion juridique)
-   - 6) Dispositif (« PAR CES MOTIFS », demandes principales, subsidiaires, dépens)
-   - 7) Clôture & Réserves (« SOUS TOUTES RÉSERVES », « PROFONDS RESPECTS », lieu, date, signature)
-   - 8) Bordereau de pièces jointes (inventaire numéroté des pièces produites)
-2. Remplace TOUTES les données nominatives et spécifiques aux dossiers d'origine (noms des parties, avocats, dates précises, montants, numéros de dossier/RCCM/pourvoi, adresses, juridictions spécifiques si variables, faits propres) par des variables explicites entre doubles accolades en snake_case ASCII : ex. {{demandeur_nom}}, {{demandeur_domicile}}, {{defendeur_nom}}, {{juridiction}}, {{date_acte}}, {{montant_principal}}, {{expose_faits}}.
-3. Déclare CHAQUE variable utilisée dans le champ "fields" avec un libellé clair en français, un type adapté ("text", "textarea", "date", "number", "select"), une section logique ("En-tête & Juridiction", "Parties", "Faits & Procédure", "Moyens & Dispositif", "Bordereau de pièces"), un placeholder réaliste et required (boolean).
-4. Propose 3 à 6 clauses ou paragraphes optionnels pertinents dans "optionalClauses" couvrant différentes étapes (ex. recevabilité/exception en la forme, exécution provisoire/astreinte, dommages-intérêts/dépens, bordereau détaillé des pièces), pouvant eux-mêmes contenir des {{variables}}.
-5. Rédige "body" en Markdown structuré (#, ##, **gras**, listes numérotées) sans artefacts de numérisation (-- page N --, numéros de page isolés, fautes manifestes de césure).
-6. Le champ "category" doit être STRICTEMENT l'une des valeurs suivantes : ${allowedCategories.join(' | ')}.`;
+1. Conserve rigoureusement la qualité des tournures de faits, les moyens de droit, la motivation et le dispositif (« PAR CES MOTIFS ») issus des sources.
+2. ANONYMISE ENTIÈREMENT toutes les données nominatives, les noms de personnes, les sociétés, les cabinets d'avocats, les numéros de comptes et les villes en les remplaçant systématiquement par des libellés entre crochets clairs : ex. [Nom du Demandeur], [Nom du Défendeur], [Nom de la Société], [Ville], [Tribunal], [Cabinet d'Avocats], [Numéro de Pourvoi], [Date], [Montant].
+3. Paramètre également ces éléments anonymisés entre crochets sous forme de variables en double accolades {{snake_case}} dans le corps du texte et déclare-les dans le champ "fields" pour permettre un remplissage dynamique.
+4. Respecte strictement la progression procédurale complète de l'en-tête jusqu'au bordereau de pièces.
+5. Le champ "category" doit être STRICTEMENT l'une des valeurs suivantes : ${allowedCategories.join(' | ')}.`;
 
       const userPrompt = [
         targetTitle ? `Intitulé souhaité pour le modèle standard : ${targetTitle}` : 'Propose un intitulé standard clair et professionnel.',
