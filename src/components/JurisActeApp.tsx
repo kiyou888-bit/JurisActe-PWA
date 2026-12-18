@@ -31,7 +31,8 @@ import {
   Lock,
   Eye,
   ExternalLink,
-  Layers
+  Layers,
+  Sparkles
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -2010,47 +2011,99 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       </div>
 
                       {actViewMode === 'edit' && !selectedAct.isLockedFinal && (
-                        <div className="no-print border border-slate-200 rounded-lg p-3.5 bg-[#f8fafc] space-y-2.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-800">
-                              Insérer une clause-type par étape (En-tête → Bordereau de pièces) :
-                            </span>
-                            <select
-                              value={actClauseStage}
-                              onChange={(e) => setActClauseStage(e.target.value as 'Toutes' | ClauseStage)}
-                              aria-label="Filtrer les clauses par étape"
-                              className="bg-white border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
-                            >
-                              <option value="Toutes">Toutes étapes ({availableClauses.length})</option>
-                              {CLAUSE_STAGES.map((st) => (
-                                <option key={st} value={st}>
-                                  {st}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
-                            {availableClauses
-                              .filter(
-                                (c) =>
-                                  actClauseStage === 'Toutes' ||
-                                  (c.stage || 'Clauses contractuelles') === actClauseStage
-                              )
-                              .map((clause) => (
+                        <div className="no-print space-y-3">
+                          {/* Predictive Pre-fill Bar */}
+                          <div className="border border-blue-200 rounded-lg p-3.5 bg-blue-50/50 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#1e3a8a] flex items-center gap-1.5">
+                                <Sparkles className="h-4 w-4 shrink-0" />
+                                <span>Préremplissage prédictif (basé sur les 487 actes)</span>
+                              </span>
+                              <div className="flex items-center gap-1.5">
                                 <button
-                                  key={clause.id}
                                   type="button"
                                   onClick={() => {
-                                    const nextContent = `${selectedAct.content.trimEnd()}${clause.text}`;
-                                    handleEditActField(selectedAct.id, { content: nextContent });
-                                    notify(`Clause « ${clause.title} » insérée dans l’acte.`);
+                                    // Predict matching template from compiled acts based on title keywords
+                                    const match = compiledActs.find((a) =>
+                                      a.title.toLowerCase().includes(selectedAct.title.toLowerCase().slice(0, 10))
+                                    ) || compiledActs[0];
+                                    if (!match) return;
+                                    let merged = selectedAct.content;
+                                    if (!merged.includes('PAR CES MOTIFS')) {
+                                      const motifIdx = match.content.search(/PAR CES MOTIFS/i);
+                                      if (motifIdx !== -1) {
+                                        merged = `${merged.trimEnd()}\n\n---\n${match.content.slice(motifIdx)}`;
+                                      }
+                                    }
+                                    handleEditActField(selectedAct.id, { content: merged });
+                                    notify('Dispositif et formules prédictifs insérés. Vous pouvez adapter ou conserver en l’état.');
                                   }}
-                                  className="inline-flex items-center gap-1 border border-slate-200 bg-white hover:bg-blue-50 hover:border-[#1e3a8a]/40 text-slate-700 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap"
+                                  className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap"
                                 >
-                                  <PlusCircle className="h-3 w-3 text-[#1e3a8a] shrink-0" />
-                                  <span>{clause.title}</span>
+                                  Conserver / Appliquer la suggestion
                                 </button>
-                              ))}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleEditActField(selectedAct.id, {
+                                      content: `### RÉPUBLIQUE DU CAMEROUN\n*Paix — Travail — Patrie*\n\n### COUR SUPRÊME DU CAMEROUN\n**CHAMBRE JUDICIAIRE**\n\n**POURVOI N°** {{numero_pourvoi}} · **DOSSIER N°** {{numero_dossier}}\n\n# ${selectedAct.title}\n\n**POUR :** ${selectedAct.client}\n**CONTRE :** [Défendeur / Partie adverse]\n\n## I. EXPOSÉ DES FAITS ET DE LA PROCÉDure\nAttendu que ${selectedAct.client} expose ce qui suit :\n\n## II. DISCUSSION\n\n## III. PAR CES MOTIFS\nPlaise à la Haute Cour de recevoir le présent acte et d’y faire droit.\n\nFait à Douala, le ${todayIso}.\n\n*Pour le Conseil,*\n**[Maître Avocat]**`,
+                                    });
+                                    notify('Structure type réinitialisée. Effacez, copiez-collez ou conservez au besoin.');
+                                  }}
+                                  className="bg-white border border-blue-200 hover:bg-blue-100 text-[#1e3a8a] px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap"
+                                >
+                                  Réinitialiser trame type
+                                </button>
+                              </div>
+                            </div>
+                            <p className="text-[11px] text-slate-600 leading-relaxed">
+                              Suggestion prédictive : l’avocat peut effacer, copier-coller ou conserver en l’état les mentions types (En-tête, Visas, Dispositif) issues de la base jurisprudentielle.
+                            </p>
+                          </div>
+
+                          {/* Stage Clauses Inserter */}
+                          <div className="border border-slate-200 rounded-lg p-3.5 bg-[#f8fafc] space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-800">
+                                Insérer une clause-type par étape (En-tête → Bordereau de pièces) :
+                              </span>
+                              <select
+                                value={actClauseStage}
+                                onChange={(e) => setActClauseStage(e.target.value as 'Toutes' | ClauseStage)}
+                                aria-label="Filtrer les clauses par étape"
+                                className="bg-white border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                              >
+                                <option value="Toutes">Toutes étapes ({availableClauses.length})</option>
+                                {CLAUSE_STAGES.map((st) => (
+                                  <option key={st} value={st}>
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                              {availableClauses
+                                .filter(
+                                  (c) =>
+                                    actClauseStage === 'Toutes' ||
+                                    (c.stage || 'Clauses contractuelles') === actClauseStage
+                                )
+                                .map((clause) => (
+                                  <button
+                                    key={clause.id}
+                                    type="button"
+                                    onClick={() => {
+                                      const nextContent = `${selectedAct.content.trimEnd()}${clause.text}`;
+                                      handleEditActField(selectedAct.id, { content: nextContent });
+                                      notify(`Clause « ${clause.title} » insérée dans l’acte.`);
+                                    }}
+                                    className="inline-flex items-center gap-1 border border-slate-200 bg-white hover:bg-blue-50 hover:border-[#1e3a8a]/40 text-slate-700 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap"
+                                  >
+                                    <PlusCircle className="h-3 w-3 text-[#1e3a8a] shrink-0" />
+                                    <span>{clause.title}</span>
+                                  </button>
+                                ))}
+                            </div>
                           </div>
                         </div>
                       )}
