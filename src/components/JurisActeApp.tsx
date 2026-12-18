@@ -72,6 +72,7 @@ import {
   parsedActToLocalAct
 } from '../utils/markdownActs';
 import TemplateBuilderSection, { StandardTemplate } from './TemplateBuilderSection';
+import { StepWizardModal } from './StepWizardModal';
 
 type Section = 'dashboard' | 'acts' | 'builder' | 'contracts' | 'cases' | 'settings';
 
@@ -2012,18 +2013,29 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
                       {actViewMode === 'edit' && !selectedAct.isLockedFinal && (
                         <div className="no-print space-y-3">
-                          {/* Predictive Pre-fill Bar */}
+                          {/* Step-by-Step Wizard & Predictive Pre-fill Bar */}
                           <div className="border border-blue-200 rounded-lg p-3.5 bg-blue-50/50 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-xs font-bold text-[#1e3a8a] flex items-center gap-1.5">
                                 <Sparkles className="h-4 w-4 shrink-0" />
-                                <span>Préremplissage prédictif (basé sur les 487 actes)</span>
+                                <span>Assistant de saisie et remplissage pas à pas (Wizard)</span>
                               </span>
                               <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    // Predict matching template from compiled acts based on title keywords
+                                    // Open Step-by-Step Wizard Modal state or run guided prompt
+                                    const modal = document.getElementById('wizard-modal');
+                                    if (modal) modal.style.display = 'flex';
+                                  }}
+                                  className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
+                                >
+                                  <Layers className="h-3.5 w-3.5" />
+                                  <span>Lancer l’assistant pas à pas</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
                                     const match = compiledActs.find((a) =>
                                       a.title.toLowerCase().includes(selectedAct.title.toLowerCase().slice(0, 10))
                                     ) || compiledActs[0];
@@ -2036,28 +2048,16 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                                       }
                                     }
                                     handleEditActField(selectedAct.id, { content: merged });
-                                    notify('Dispositif et formules prédictifs insérés. Vous pouvez adapter ou conserver en l’état.');
+                                    notify('Dispositif et formules prédictifs insérés. Conservez ou adaptez au besoin.');
                                   }}
-                                  className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap"
+                                  className="border border-blue-300 bg-white hover:bg-blue-50 text-[#1e3a8a] px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap"
                                 >
-                                  Conserver / Appliquer la suggestion
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    handleEditActField(selectedAct.id, {
-                                      content: `### RÉPUBLIQUE DU CAMEROUN\n*Paix — Travail — Patrie*\n\n### COUR SUPRÊME DU CAMEROUN\n**CHAMBRE JUDICIAIRE**\n\n**POURVOI N°** {{numero_pourvoi}} · **DOSSIER N°** {{numero_dossier}}\n\n# ${selectedAct.title}\n\n**POUR :** ${selectedAct.client}\n**CONTRE :** [Défendeur / Partie adverse]\n\n## I. EXPOSÉ DES FAITS ET DE LA PROCÉDure\nAttendu que ${selectedAct.client} expose ce qui suit :\n\n## II. DISCUSSION\n\n## III. PAR CES MOTIFS\nPlaise à la Haute Cour de recevoir le présent acte et d’y faire droit.\n\nFait à Douala, le ${todayIso}.\n\n*Pour le Conseil,*\n**[Maître Avocat]**`,
-                                    });
-                                    notify('Structure type réinitialisée. Effacez, copiez-collez ou conservez au besoin.');
-                                  }}
-                                  className="bg-white border border-blue-200 hover:bg-blue-100 text-[#1e3a8a] px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap"
-                                >
-                                  Réinitialiser trame type
+                                  Préremplir auto
                                 </button>
                               </div>
                             </div>
                             <p className="text-[11px] text-slate-600 leading-relaxed">
-                              Suggestion prédictive : l’avocat peut effacer, copier-coller ou conserver en l’état les mentions types (En-tête, Visas, Dispositif) issues de la base jurisprudentielle.
+                              Remplissez votre acte étape par étape (En-tête → Parties → Faits → Moyens → Dispositif → Bordereau). Vous pouvez effacer, copier-coller ou conserver en l’état.
                             </p>
                           </div>
 
@@ -2107,6 +2107,17 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                           </div>
                         </div>
                       )}
+
+                      {/* Step-by-Step Wizard Modal */}
+                      <StepWizardModal
+                        isOpen={false}
+                        act={selectedAct}
+                        availableClauses={availableClauses}
+                        onSave={(newContent) => {
+                          handleEditActField(selectedAct.id, { content: newContent });
+                          notify('Acte mis à jour via l’assistant pas à pas.');
+                        }}
+                      />
 
                       <div>
                         <label className="no-print block text-xs font-medium text-slate-600 mb-1">
