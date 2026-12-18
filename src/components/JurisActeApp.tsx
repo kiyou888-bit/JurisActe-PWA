@@ -68,10 +68,17 @@ import {
 
 type Section = 'dashboard' | 'acts' | 'contracts' | 'cases' | 'settings';
 
+interface CompiledLibraryAct extends LegalAct {
+  compilation?: string;
+  pageRange?: string;
+}
+
 const STORAGE_KEYS = {
   acts: 'jurisacte_acts_v1',
   contracts: 'jurisacte_contracts_v1',
   cases: 'jurisacte_cases_v1',
+  compiledOverrides: 'jurisacte_compiled_overrides_v1',
+  compiledDeleted: 'jurisacte_compiled_deleted_v1',
 };
 
 function loadStored<T>(key: string, fallback: T): T {
@@ -156,10 +163,21 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [section, setSection] = useState<Section>('dashboard');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'Tous' | DocumentStatus>('Tous');
+  const [categoryFilter, setCategoryFilter] = useState<string>('Toutes');
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [visibleActsLimit, setVisibleActsLimit] = useState<number>(60);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Local workspace fallback state
+  // Compiled Markdown library + Local workspace fallback state
+  const [compiledActs, setCompiledActs] = useState<CompiledLibraryAct[]>([]);
+  const [isLoadingCompiled, setIsLoadingCompiled] = useState<boolean>(true);
+  const [compiledOverrides, setCompiledOverrides] = useState<Record<string, Partial<LegalAct>>>(() =>
+    loadStored(STORAGE_KEYS.compiledOverrides, {})
+  );
+  const [deletedCompiledIds, setDeletedCompiledIds] = useState<string[]>(() =>
+    loadStored(STORAGE_KEYS.compiledDeleted, [])
+  );
   const [localActs, setLocalActs] = useState<LegalAct[]>(() => loadStored(STORAGE_KEYS.acts, INITIAL_ACTS));
   const [contracts, setContracts] = useState<LegalContract[]>(() =>
     loadStored(STORAGE_KEYS.contracts, INITIAL_CONTRACTS)
@@ -170,7 +188,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [selectedContractId, setSelectedContractId] = useState<string>(contracts[0]?.id ?? '');
   const [selectedCaseId, setSelectedCaseId] = useState<string>(cases[0]?.id ?? '');
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
-  const [actViewMode, setActViewMode] = useState<'edit' | 'preview'>('edit');
+  const [actViewMode, setActViewMode] = useState<'edit' | 'preview'>('preview');
   const [isImportingMd, setIsImportingMd] = useState(false);
 
   const fileImportRef = useRef<HTMLInputElement>(null);
@@ -220,7 +238,28 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     return () => unsub();
   }, []);
 
-  // Persist local fallback data
+  // Load compiled Markdown acts dataset (offline-cached via Service Worker)
+  useEffect(() => {
+    let cancelled = false;
+    fetch('./data/compiled-acts.json')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((items: CompiledLibraryAct[]) => {
+        if (!cancelled && Array.isArray(items)) {
+          setCompiledActs(items);
+        }
+      })
+      .catch(() => {
+        // Ignore if unavailable offline before first cache
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingCompiled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist local workspace data & compiled overrides
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.acts, JSON.stringify(localActs));
@@ -228,6 +267,22 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       // Ignore quota errors
     }
   }, [localActs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.compiledOverrides, JSON.stringify(compiledOverrides));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [compiledOverrides]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.compiledDeleted, JSON.stringify(deletedCompiledIds));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [deletedCompiledIds]);
 
   useEffect(() => {
     try {
@@ -272,10 +327,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
-  // Unified Acts list: Cloud Acts when signed in (or merged view) + Local Acts when signed out
+  // Unified Acts list: Cloud Acts (when signed in) + Local/Imported Acts + Compiled Markdown Acts
   const displayedActs: Array<{
     id: string;
-    source: 'cloud' | 'local';
+    source: 'cloud' | 'local' | 'compiled';
+    compilation?: string;
     reference: string;
     title: string;
     category: string;
@@ -287,23 +343,24 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     content: string;
     rawCloud?: FirestoreAct;
   }> = useMemo(() => {
-    if (firebaseUser) {
-      return cloudActs.map((a) => ({
-        id: a.id,
-        source: 'cloud' as const,
-        reference: a.reference,
-        title: a.title,
-        category: a.category,
-        client: a.partySummary || a.templateTitle,
-        caseRef: a.templateTitle,
-        status: mapCloudStatusToLabel(a.status),
-        isLockedFinal: a.status === 'final',
-        updatedAt: a.updatedAt,
-        content: renderActText(a, cloudTemplates),
-        rawCloud: a,
-      }));
-    }
-    return localActs.map((a) => ({
+    const cloudMapped = firebaseUser
+      ? cloudActs.map((a) => ({
+          id: a.id,
+          source: 'cloud' as const,
+          reference: a.reference,
+          title: a.title,
+          category: a.category,
+          client: a.partySummary || a.templateTitle,
+          caseRef: a.templateTitle,
+          status: mapCloudStatusToLabel(a.status),
+          isLockedFinal: a.status === 'final',
+          updatedAt: a.updatedAt,
+          content: renderActText(a, cloudTemplates),
+          rawCloud: a,
+        }))
+      : [];
+
+    const localMapped = localActs.map((a) => ({
       id: a.id,
       source: 'local' as const,
       reference: a.reference,
@@ -316,12 +373,38 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       updatedAt: a.updatedAt,
       content: a.content,
     }));
-  }, [firebaseUser, cloudActs, cloudTemplates, localActs]);
 
-  const selectedAct = useMemo(
-    () => displayedActs.find((a) => a.id === selectedActId) ?? displayedActs[0] ?? null,
-    [displayedActs, selectedActId]
-  );
+    const deletedSet = new Set(deletedCompiledIds);
+    const compiledMapped = compiledActs
+      .filter((a) => !deletedSet.has(a.id))
+      .map((a) => {
+        const ov = compiledOverrides[a.id];
+        return {
+          id: a.id,
+          source: 'compiled' as const,
+          compilation: a.compilation,
+          reference: ov?.reference ?? a.reference,
+          title: ov?.title ?? a.title,
+          category: ov?.category ?? a.category,
+          client: ov?.client ?? a.client,
+          caseRef: ov?.caseRef ?? a.caseRef,
+          status: ov?.status ?? a.status,
+          isLockedFinal: false,
+          updatedAt: ov?.updatedAt ?? a.updatedAt,
+          content: ov?.content ?? a.content,
+        };
+      });
+
+    return [...cloudMapped, ...localMapped, ...compiledMapped];
+  }, [firebaseUser, cloudActs, cloudTemplates, localActs, compiledActs, compiledOverrides, deletedCompiledIds]);
+
+  const compilationOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of compiledActs) {
+      if (a.compilation) set.add(a.compilation);
+    }
+    return Array.from(set);
+  }, [compiledActs]);
 
   const selectedContract = useMemo(
     () => contracts.find((c) => c.id === selectedContractId) ?? contracts[0] ?? null,
@@ -337,15 +420,40 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     const q = searchQuery.trim().toLowerCase();
     return displayedActs.filter((a) => {
       const matchesStatus = statusFilter === 'Tous' || a.status === statusFilter;
-      const matchesQuery =
-        !q ||
+      const matchesCategory =
+        categoryFilter === 'Toutes' || normalizeCategory(a.category) === categoryFilter;
+      const matchesSource =
+        sourceFilter === 'all' ||
+        (sourceFilter === 'cloud' && a.source === 'cloud') ||
+        (sourceFilter === 'local' && a.source === 'local') ||
+        (sourceFilter === 'compiled' && a.source === 'compiled') ||
+        (a.source === 'compiled' && a.compilation === sourceFilter);
+      if (!matchesStatus || !matchesCategory || !matchesSource) return false;
+      if (!q) return true;
+      return (
         a.title.toLowerCase().includes(q) ||
         a.reference.toLowerCase().includes(q) ||
         a.client.toLowerCase().includes(q) ||
-        a.content.toLowerCase().includes(q);
-      return matchesStatus && matchesQuery;
+        a.category.toLowerCase().includes(q) ||
+        a.caseRef.toLowerCase().includes(q) ||
+        a.content.toLowerCase().includes(q)
+      );
     });
-  }, [displayedActs, searchQuery, statusFilter]);
+  }, [displayedActs, searchQuery, statusFilter, categoryFilter, sourceFilter]);
+
+  const selectedAct = useMemo(
+    () =>
+      filteredActs.find((a) => a.id === selectedActId) ??
+      filteredActs[0] ??
+      displayedActs.find((a) => a.id === selectedActId) ??
+      displayedActs[0] ??
+      null,
+    [displayedActs, filteredActs, selectedActId]
+  );
+
+  useEffect(() => {
+    setVisibleActsLimit(60);
+  }, [searchQuery, statusFilter, categoryFilter, sourceFilter]);
 
   const filteredContracts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -409,6 +517,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
         setCloudActs((prev) => [created, ...prev]);
         setSelectedActId(created.id);
         setSection('acts');
+        setActViewMode('edit');
         notify('Acte créé et enregistré sur JuriAct.');
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Erreur lors de la création.');
@@ -430,6 +539,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     setLocalActs((prev) => [created, ...prev]);
     setSelectedActId(created.id);
     setSection('acts');
+    setActViewMode('edit');
     notify('Nouvel acte enregistré localement.');
   };
 
@@ -445,7 +555,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       caseRef: string;
     }>
   ) => {
-    if (firebaseUser) {
+    if (firebaseUser && cloudActs.some((a) => a.id === actId)) {
       setCloudActs((prev) =>
         prev.map((a) => {
           if (a.id !== actId || a.status === 'final') return a;
@@ -464,6 +574,18 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
         })
       );
       setDirtyCloudIds((prev) => ({ ...prev, [actId]: true }));
+      return;
+    }
+
+    if (compiledActs.some((a) => a.id === actId)) {
+      setCompiledOverrides((prev) => ({
+        ...prev,
+        [actId]: {
+          ...prev[actId],
+          ...updates,
+          updatedAt: todayIso,
+        },
+      }));
       return;
     }
 
@@ -503,6 +625,33 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       notify('Acte sauvegardé dans JuriAct.');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.');
+    } finally {
+      setSavingActId(null);
+    }
+  };
+
+  const handlePromoteActToCloud = async (act: (typeof displayedActs)[number]) => {
+    if (!firebaseUser) return;
+    setSavingActId(act.id);
+    try {
+      const created = await createFirestoreAct(firebaseUser.uid, {
+        templateId: 'compiled-import',
+        templateTitle: act.caseRef || 'Acte importé',
+        title: act.title,
+        reference: act.reference,
+        category: act.category,
+        partySummary: act.client,
+        status: mapLabelToCloudStatus(act.status),
+        values: {},
+        enabledClauses: [],
+        customContent: act.content,
+        isCustomContent: true,
+      });
+      setCloudActs((prev) => [created, ...prev]);
+      setSelectedActId(created.id);
+      notify('Acte copié et synchronisé sur votre compte JuriAct.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erreur lors de la synchronisation.');
     } finally {
       setSavingActId(null);
     }
@@ -550,7 +699,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   };
 
   const handleDeleteAct = async (id: string) => {
-    if (firebaseUser) {
+    if (firebaseUser && cloudActs.some((a) => a.id === id)) {
       try {
         await deleteFirestoreAct(firebaseUser.uid, id);
         const remaining = cloudActs.filter((a) => a.id !== id);
@@ -562,6 +711,16 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Erreur lors de la suppression.');
       }
+      return;
+    }
+
+    if (compiledActs.some((a) => a.id === id)) {
+      setDeletedCompiledIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      if (selectedActId === id) {
+        const next = displayedActs.find((a) => a.id !== id);
+        setSelectedActId(next?.id ?? '');
+      }
+      notify('Acte retiré de la vue locale.');
       return;
     }
 
@@ -1217,13 +1376,13 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
               <div className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
                 <div className="p-5">
                   <div className="text-xs font-medium text-slate-500">
-                    {firebaseUser ? 'Actes JuriAct (Cloud)' : 'Actes enregistrés'}
+                    {firebaseUser ? 'Total actes (Cloud + .md)' : 'Actes enregistrés'}
                   </div>
                   <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
-                    {displayedActs.length}
+                    {isLoadingCompiled && displayedActs.length === 0 ? '...' : displayedActs.length}
                   </div>
                   <div className="text-xs text-slate-500 mt-1">
-                    {displayedActs.filter((a) => a.status === 'Finalisé' || a.status === 'Signé').length} finalisés
+                    {compiledActs.length} extraits .md · {displayedActs.filter((a) => a.status === 'Finalisé' || a.status === 'Signé').length} finalisés
                   </div>
                 </div>
                 <div className="p-5">
@@ -1374,23 +1533,57 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
           {/* SECTION 2: ACTES JURIDIQUES */}
           {section === 'acts' && (
             <div className="space-y-4">
-              {/* Filter Bar + Bulk Markdown Import */}
+              {/* Filter Bar + Category/Source Selectors + Bulk Markdown Import */}
               <div className="no-print flex flex-wrap items-center justify-between gap-3">
-                <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg overflow-x-auto max-w-full">
-                  {(['Tous', ...STATUS_OPTIONS] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setStatusFilter(st)}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        statusFilter === st
-                          ? 'bg-[#1e3a8a] text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {st}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg overflow-x-auto max-w-full">
+                    {(['Tous', ...STATUS_OPTIONS] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setStatusFilter(st)}
+                        className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          statusFilter === st
+                            ? 'bg-[#1e3a8a] text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+
+                  <select
+                    value={sourceFilter}
+                    onChange={(e) => setSourceFilter(e.target.value)}
+                    aria-label="Filtrer par source"
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                  >
+                    <option value="all">Toutes sources ({displayedActs.length})</option>
+                    {compilationOptions.map((comp) => (
+                      <option key={comp} value={comp}>
+                        {comp} ({compiledActs.filter((a) => a.compilation === comp).length})
+                      </option>
+                    ))}
+                    <option value="local">Locaux & importés ({localActs.length})</option>
+                    {firebaseUser && (
+                      <option value="cloud">Cloud JuriAct ({cloudActs.length})</option>
+                    )}
+                  </select>
+
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    aria-label="Filtrer par catégorie"
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                  >
+                    <option value="Toutes">Toutes catégories</option>
+                    {JURIACT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1419,11 +1612,19 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 {/* Master List */}
-                <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+                <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden max-h-[78vh] overflow-y-auto">
+                  <div className="px-4 py-2.5 bg-[#f8fafc] text-xs text-slate-500 flex items-center justify-between sticky top-0 z-10 border-b border-slate-200">
+                    <span className="font-medium text-slate-700 tabular-nums">
+                      {filteredActs.length} acte(s) affiché(s)
+                    </span>
+                    {isLoadingCompiled && <span>Chargement .md...</span>}
+                  </div>
                   {filteredActs.length === 0 ? (
                     <div className="p-6 text-center space-y-3">
                       <p className="text-sm text-slate-500">
-                        {isSyncing ? 'Chargement des actes...' : 'Aucun acte ne correspond à ce filtre.'}
+                        {isSyncing || isLoadingCompiled
+                          ? 'Chargement des actes...'
+                          : 'Aucun acte ne correspond à ce filtre.'}
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-2">
                         <button
@@ -1443,32 +1644,45 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       </div>
                     </div>
                   ) : (
-                    filteredActs.map((act) => {
-                      const active = selectedAct?.id === act.id;
-                      return (
-                        <button
-                          key={act.id}
-                          type="button"
-                          onClick={() => setSelectedActId(act.id)}
-                          className={`w-full text-left p-4 transition-colors ${
-                            active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <span className="font-mono text-xs text-[#1e3a8a] tabular-nums">
-                              {act.reference}
-                            </span>
-                            <StatusIndicator status={act.status} />
-                          </div>
-                          <div className="text-sm font-semibold text-slate-900 line-clamp-2">
-                            {act.title}
-                          </div>
-                          <div className="text-xs text-slate-500 mt-1 truncate">
-                            {act.category} · {act.client} · {formatDateFr(act.updatedAt)}
-                          </div>
-                        </button>
-                      );
-                    })
+                    <>
+                      {filteredActs.slice(0, visibleActsLimit).map((act) => {
+                        const active = selectedAct?.id === act.id;
+                        return (
+                          <button
+                            key={act.id}
+                            type="button"
+                            onClick={() => setSelectedActId(act.id)}
+                            className={`w-full text-left p-4 transition-colors ${
+                              active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <span className="font-mono text-xs text-[#1e3a8a] tabular-nums truncate">
+                                {act.reference}
+                              </span>
+                              <StatusIndicator status={act.status} />
+                            </div>
+                            <div className="text-sm font-semibold text-slate-900 line-clamp-2">
+                              {act.title}
+                            </div>
+                            <div className="text-xs text-slate-500 mt-1 truncate">
+                              {act.category} · {act.caseRef} · {formatDateFr(act.updatedAt)}
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {filteredActs.length > visibleActsLimit && (
+                        <div className="p-3 text-center bg-[#f8fafc]">
+                          <button
+                            type="button"
+                            onClick={() => setVisibleActsLimit((prev) => prev + 60)}
+                            className="w-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3 py-2 rounded-lg text-xs font-semibold tabular-nums"
+                          >
+                            Afficher 60 actes de plus ({filteredActs.length - visibleActsLimit} restants)
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -1525,6 +1739,17 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                             >
                               <Save className="h-3.5 w-3.5" />
                               <span>{savingActId === selectedAct.id ? 'Sauvegarde...' : 'Enregistrer'}</span>
+                            </button>
+                          )}
+                          {firebaseUser && selectedAct.source !== 'cloud' && (
+                            <button
+                              type="button"
+                              onClick={() => handlePromoteActToCloud(selectedAct)}
+                              disabled={savingActId === selectedAct.id}
+                              className="border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Cloud className="h-3.5 w-3.5" />
+                              <span>{savingActId === selectedAct.id ? 'Envoi...' : 'Sauver sur JuriAct'}</span>
                             </button>
                           )}
                           <button

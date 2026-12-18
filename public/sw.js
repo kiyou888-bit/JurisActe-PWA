@@ -2,11 +2,12 @@
  * Service Worker for JurisActe Legal Suite
  * Offline-first native cache strategy for static PWA hosting
  */
-const CACHE_NAME = 'jurisacte-pwa-v2';
+const CACHE_NAME = 'jurisacte-pwa-v3';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './data/compiled-acts.json',
   './pwa-192x192.png',
   './pwa-512x512.png',
   './pwa-maskable-512x512.png'
