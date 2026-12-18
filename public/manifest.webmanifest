@@ -1,28 +1,28 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "JurisActe Legal Suite",
   "short_name": "JurisActe",
   "description": "Manage legal acts, draft contracts, and review case files securely with full offline access. Designed for legal professionals who need instant, reliable access to critical documents anywhere.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "fullscreen",
   "background_color": "#f8fafc",
   "theme_color": "#1e3a8a",
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "./pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-512x512.png",
+      "src": "./pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

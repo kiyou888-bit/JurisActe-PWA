@@ -27,6 +27,7 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import JSZip from 'jszip';
 
 interface PWASpec {
   name: string;
@@ -207,6 +208,139 @@ export default function App() {
       URL.revokeObjectURL(url);
     };
     img.src = url;
+  };
+
+  const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
+  const [zipExported, setZipExported] = useState<boolean>(false);
+
+  const renderIconBlob = (size: number, maskable: boolean): Promise<Blob | null> => {
+    return new Promise((resolve) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return resolve(null);
+      ctx.fillStyle = spec.theme_color || '#1e3a8a';
+      if (maskable) {
+        ctx.fillRect(0, 0, size, size);
+      } else {
+        const r = size * 0.22;
+        ctx.beginPath();
+        ctx.roundRect(0, 0, size, size, r);
+        ctx.fill();
+      }
+      ctx.font = `${Math.round(size * 0.48)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(spec.suggestedIconEmoji || '📱', size / 2, size / 2 + size * 0.03);
+      canvas.toBlob((blob) => resolve(blob), 'image/png');
+    });
+  };
+
+  const handleDownloadZipPack = async () => {
+    if (isExportingZip) return;
+    setIsExportingZip(true);
+    try {
+      const zip = new JSZip();
+      const relativeManifest = JSON.stringify(
+        {
+          id: './',
+          name: spec.name,
+          short_name: spec.short_name,
+          description: spec.description,
+          start_url: './',
+          scope: './',
+          display: spec.display,
+          background_color: spec.background_color,
+          theme_color: spec.theme_color,
+          icons: [
+            { src: './pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+            { src: './pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+            { src: './pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          ],
+        },
+        null,
+        2
+      );
+
+      const nativeSw = `const CACHE_NAME = '${spec.short_name.toLowerCase().replace(/[^a-z0-9]/gi, '-') || 'pwa'}-v1';
+const ASSETS = ['./', './index.html', './manifest.webmanifest', './pwa-192x192.png', './pwa-512x512.png'];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  e.respondWith(caches.match(e.request).then((cached) => cached || fetch(e.request).catch(() => caches.match('./index.html'))));
+});
+`;
+
+      const htmlEntry = `<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${spec.name}</title>
+    <meta name="description" content="${spec.description}" />
+    <meta name="theme-color" content="${spec.theme_color}" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./pwa-192x192.png" />
+  </head>
+  <body style="margin:0;font-family:system-ui,sans-serif;background:${spec.background_color};color:#0f172a;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;">
+    <main style="max-width:480px;width:100%;background:#ffffff;border-radius:20px;padding:28px;box-shadow:0 20px 45px rgba(15,23,42,0.12);border:1px solid rgba(15,23,42,0.08);">
+      <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;">
+        <div style="width:56px;height:56px;border-radius:16px;background:${spec.theme_color};display:flex;align-items:center;justify-content:center;font-size:28px;">${spec.suggestedIconEmoji}</div>
+        <div>
+          <h1 style="margin:0;font-size:20px;color:#0f172a;">${spec.name}</h1>
+          <span style="font-size:12px;color:#64748b;">${spec.suggestedCategory} • PWA Offline</span>
+        </div>
+      </div>
+      <p style="font-size:14px;line-height:1.6;color:#334155;margin-bottom:20px;">${spec.description}</p>
+      <ul style="padding-left:18px;margin:0;font-size:13px;color:#1e293b;line-height:1.8;">
+        ${spec.features.map((f) => `<li>${f}</li>`).join('\n        ')}
+      </ul>
+    </main>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js'));
+      }
+      ${spec.customJs}
+    </script>
+  </body>
+</html>
+`;
+
+      zip.file('manifest.webmanifest', relativeManifest);
+      zip.file('sw.js', nativeSw);
+      zip.file('index.html', htmlEntry);
+      zip.file('.nojekyll', '');
+      zip.file('README.md', `# ${spec.name}\n\n${spec.description}\n\nDéploiement : placez ces fichiers à la racine d'un dépôt GitHub et activez GitHub Pages.\n`);
+
+      const [icon192, icon512, iconMaskable] = await Promise.all([
+        renderIconBlob(192, false),
+        renderIconBlob(512, false),
+        renderIconBlob(512, true),
+      ]);
+      if (icon192) zip.file('pwa-192x192.png', icon192);
+      if (icon512) zip.file('pwa-512x512.png', icon512);
+      if (iconMaskable) zip.file('pwa-maskable-512x512.png', iconMaskable);
+
+      const content = await zip.generateAsync({ type: 'blob' });
+      const dlUrl = URL.createObjectURL(content);
+      const a = document.createElement('a');
+      a.href = dlUrl;
+      a.download = `${spec.short_name.toLowerCase().replace(/[^a-z0-9]/gi, '-') || 'app'}-pwa-pack.zip`;
+      a.click();
+      URL.revokeObjectURL(dlUrl);
+      setZipExported(true);
+      setTimeout(() => setZipExported(false), 3000);
+    } finally {
+      setIsExportingZip(false);
+    }
   };
 
   // AI Chat state
@@ -1199,11 +1333,22 @@ registerRoute(
               </div>
 
               <button
-                onClick={() => alert('Package PWA complet exporté avec succès !')}
-                className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-xl text-sm font-medium transition shadow-lg shadow-blue-600/20 flex items-center gap-2"
+                type="button"
+                onClick={handleDownloadZipPack}
+                disabled={isExportingZip}
+                className="bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white px-4 py-2 rounded-xl text-sm font-medium transition shadow-lg shadow-blue-600/20 flex items-center gap-2"
               >
-                <Download className="h-4 w-4" />
-                <span>Télécharger le Pack ZIP PWA</span>
+                {zipExported ? (
+                  <>
+                    <Check className="h-4 w-4 text-emerald-300" />
+                    <span>Pack ZIP téléchargé !</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-4 w-4" />
+                    <span>{isExportingZip ? 'Génération du ZIP...' : 'Télécharger le Pack ZIP PWA'}</span>
+                  </>
+                )}
               </button>
             </div>
 
