@@ -43,35 +43,241 @@ export interface CaseFile {
   updatedAt: string;
 }
 
+export const CLAUSE_STAGES = [
+  'En-tête & Juridiction',
+  'Désignation des parties',
+  'Visas & Faits',
+  'En la forme',
+  'Au fond & Discussion',
+  'Dispositif',
+  'Clôture & Réserves',
+  'Bordereau de pièces',
+  'Clauses contractuelles',
+] as const;
+
+export type ClauseStage = (typeof CLAUSE_STAGES)[number];
+
 export interface ContractClause {
   id: string;
   title: string;
+  stage?: ClauseStage;
+  sourceFreq?: string;
   text: string;
 }
 
 export const DEFAULT_CLAUSES: ContractClause[] = [
+  // 1. EN-TÊTE & JURIDICTION (476/487 actes)
+  {
+    id: 'clause-entete-cs',
+    stage: 'En-tête & Juridiction',
+    sourceFreq: '476/487 actes',
+    title: 'En-tête Cour Suprême / Chambre Judiciaire',
+    text: `\n\n### RÉPUBLIQUE DU CAMEROUN\n*Paix — Travail — Patrie*\n\n### COUR SUPRÊME DU CAMEROUN\n**CHAMBRE JUDICIAIRE — SECTION {{section_juridiction}}**\n*- YAOUNDÉ -*\n\n**Pourvoi N°** {{numero_pourvoi}} · **Dossier N°** {{numero_dossier}}\n\n# {{intitule_acte}}`
+  },
+  {
+    id: 'clause-entete-fond',
+    stage: 'En-tête & Juridiction',
+    sourceFreq: '476/487 actes',
+    title: 'En-tête Cour d’Appel / Tribunal (TPI / TGI)',
+    text: `\n\n### RÉPUBLIQUE DU CAMEROUN\n*Paix — Travail — Patrie*\n\n### {{juridiction}}\n**Audience du** {{date_audience}} · **Dossier RG N°** {{numero_dossier}}\n\nÀ Monsieur le Premier Président / Monsieur le Président de {{juridiction}}\n\n# {{intitule_acte}}`
+  },
+  {
+    id: 'clause-entete-admin',
+    stage: 'En-tête & Juridiction',
+    sourceFreq: '476/487 actes',
+    title: 'En-tête Administratif / Recours gracieux',
+    text: `\n\n### À L’ATTENTION DE {{autorite_destinataire}}\n\n**Objet :** {{objet_recours}}\n**Réf. Décision contestée :** {{reference_decision_admin}}\n\n# {{intitule_acte}}`
+  },
+  {
+    id: 'clause-entete-cabinet',
+    stage: 'En-tête & Juridiction',
+    sourceFreq: '476/487 actes',
+    title: 'Cartouche Cabinet d’Avocats & Correspondance',
+    text: `\n\n**CABINET D’AVOCATS {{nom_cabinet}}**\n*Avocat au Barreau du Cameroun*\nSiège : {{adresse_cabinet}} · Tél. : {{telephone_cabinet}} · Email : {{email_cabinet}}`
+  },
+
+  // 2. DÉSIGNATION DES PARTIES (313/487 actes)
+  {
+    id: 'clause-parties-contentieux',
+    stage: 'Désignation des parties',
+    sourceFreq: '313/487 actes',
+    title: 'Désignation Contentieuse (POUR / CONTRE + Conseils)',
+    text: `\n\n**POUR :** {{demandeur_nom}}, domicilié(e) / ayant son siège à {{demandeur_domicile}}, ayant pour Conseil Maître {{avocat_demandeur}}, Avocat au Barreau du Cameroun ;\n\n**CONTRE :** {{defendeur_nom}}, domicilié(e) / ayant son siège à {{defendeur_domicile}}, ayant pour Conseil Maître {{avocat_defendeur}}, Avocat au Barreau du Cameroun ;`
+  },
+  {
+    id: 'clause-parties-societe',
+    stage: 'Désignation des parties',
+    sourceFreq: '313/487 actes',
+    title: 'Désignation Personne Morale (SARL / SA — OHADA)',
+    text: `\n\n**À LA REQUÊTE DE :** La société **{{societe_denomination}}**, {{forme_sociale}} au capital de {{capital_social}}, immatriculée au RCCM sous le numéro {{numero_rccm}}, dont le siège social est sis à {{siege_social}}, agissant poursuites et diligences de son représentant légal en exercice domicilié ès qualités audit siège ;`
+  },
+  {
+    id: 'clause-parties-consorts',
+    stage: 'Désignation des parties',
+    sourceFreq: '313/487 actes',
+    title: 'Désignation Consorts / Ayants droit représentés',
+    text: `\n\n**POUR :** Les Consorts **{{famille_consorts}}**, pris en la personne de {{representant_consorts}}, agissant tant en son nom personnel qu’ès qualités de mandataire des co-héritiers / co-indivisaires, élisant domicile en l’Étude de Maître {{avocat_demandeur}} ;`
+  },
+  {
+    id: 'clause-parties-contrat',
+    stage: 'Désignation des parties',
+    sourceFreq: '313/487 actes',
+    title: 'Comparution Contractuelle (Entre les soussignés)',
+    text: `\n\n## ENTRE LES SOUSSIGNÉS :\n\n1. **{{partie_a_nom}}**, {{partie_a_qualite}}, domicilié(e) à {{partie_a_adresse}}, ci-après désigné(e) **« la Première Partie »**, *D’UNE PART* ;\n\n2. **{{partie_b_nom}}**, {{partie_b_qualite}}, domicilié(e) à {{partie_b_adresse}}, ci-après désigné(e) **« la Seconde Partie »**, *D’AUTRE PART*.`
+  },
+
+  // 3. VISAS, FAITS & PROCÉDURE (138/487 actes)
+  {
+    id: 'clause-visas-ouverture',
+    stage: 'Visas & Faits',
+    sourceFreq: '399/487 actes',
+    title: 'Formule d’ouverture & Visas procéduraux (Plaise à la Cour)',
+    text: `\n\n## PLAISE À {{juridiction_appel}}\n\n- Vu la décision / l’arrêt N° {{numero_decision_attaquee}} rendu(e) le {{date_decision_attaquee}} par {{juridiction_origine}} ;\n- Vu la déclaration d’appel / de pourvoi N° {{numero_recours}} du {{date_recours}} ;\n- Vu l’exploit de signification du ministère de Maître {{huissier_nom}}, Huissier de Justice, en date du {{date_signification}} ;`
+  },
+  {
+    id: 'clause-faits-rappel',
+    stage: 'Visas & Faits',
+    sourceFreq: '138/487 actes',
+    title: 'Exposé des faits et rappel de la procédure',
+    text: `\n\n## I. RAPPEL DES FAITS ET DE LA PROCÉDURE\n\nAttendu que {{expose_faits}} ;\n\nAttendu qu’à la suite de ce différend, {{partie_demandante}} a saisi {{juridiction_origine}}, laquelle a rendu la décision N° {{numero_decision_attaquee}} du {{date_decision_attaquee}} dont le dispositif suit :\n\n> « {{extrait_dispositif_precedent}} »\n\nQue c’est contre cette décision que le présent recours est formé pour les motifs ci-après exposés.`
+  },
+
+  // 4. EN LA FORME — RECEVABILITÉ (175/487 actes)
+  {
+    id: 'clause-forme-recevabilite',
+    stage: 'En la forme',
+    sourceFreq: '175/487 actes',
+    title: 'Recevabilité du recours dans les formes et délais légaux',
+    text: `\n\n## II. EN LA FORME : SUR LA RECEVABILITÉ\n\nAttendu qu’aux termes des dispositions légales en vigueur, le recours formé par {{demandeur_nom}} a été introduit dans les formes prescrites et avant l’expiration du délai légal à compter de la notification intervenue le {{date_signification}} ;\n\nAttendu que la consignation prévue par la loi a été régulièrement acquittée suivant quittance N° {{numero_quittance}} ;\n\nQu’il échet en conséquence de recevoir {{demandeur_nom}} en son présent acte / mémoire comme régulier en la forme.`
+  },
+  {
+    id: 'clause-forme-irrecevabilite',
+    stage: 'En la forme',
+    sourceFreq: '175/487 actes',
+    title: 'Exception d’irrecevabilité (Forclusion / Défaut de consignation)',
+    text: `\n\n## II. EN LA FORME : SUR L’IRRECEVABILITÉ DU RECOURS\n\nAttendu qu’à peine d’irrecevabilité d’ordre public, l’article {{article_procedure}} impose au demandeur de {{obligation_procedurale}} dans le délai impératif de {{delai_legal}} ;\n\nQu’en l’espèce, {{demandeur_adverse}} n’a pas satisfait à cette exigence légale ;\n\nQu’il plaira dès lors à la Juridiction de déclarer son recours purement et simplement irrecevable.`
+  },
+  {
+    id: 'clause-forme-competence',
+    stage: 'En la forme',
+    sourceFreq: '175/487 actes',
+    title: 'Exception d’incompétence matérielle ou territoriale (OHADA)',
+    text: `\n\n### Sur l’incompétence de la juridiction saisie\n\nAttendu qu’en application des dispositions de l’Acte Uniforme OHADA {{acte_uniforme_vise}}, le contentieux relatif à {{objet_litige}} relève de la compétence exclusive de {{juridiction_competente}} ;\n\nQu’il convient en conséquence de se déclarer incompétent et de renvoyer les parties à mieux se pourvoir.`
+  },
+
+  // 5. AU FOND & DISCUSSION (361/487 actes)
+  {
+    id: 'clause-fond-cassation',
+    stage: 'Au fond & Discussion',
+    sourceFreq: '361/487 actes',
+    title: 'Moyen de cassation (Violation de la loi / Défaut de base légale)',
+    text: `\n\n## III. AU FOND : DISCUSSION JURIDIQUE\n\n### Sur le moyen unique / premier moyen pris de la violation de {{texte_loi_viole}}\n\n**En ce que** l’arrêt / le jugement attaqué a cru devoir {{grief_decision}} ;\n\n**Alors que** selon les dispositions impératives de {{texte_loi_viole}}, {{regle_droit_applicable}} ;\n\nAttendu qu’en statuant comme ils l’ont fait, sans caractériser ni motiver en droit {{element_manquant}}, les juges du fond ont entaché leur décision d’un défaut de base légale manifeste et encouru la cassation / l’infirmation.`
+  },
+  {
+    id: 'clause-fond-ohada',
+    stage: 'Au fond & Discussion',
+    sourceFreq: '361/487 actes',
+    title: 'Moyen OHADA — Créance certaine, liquide et exigible (AUPSRVE)',
+    text: `\n\n### Sur le recouvrement de la créance (Articles 1 et suivants AUPSRVE)\n\nAttendu que la créance réclamée à hauteur de **{{montant_principal}}** résulte de {{titre_creance}} et revêt un caractère certain, liquide et exigible au sens de l’article 1er de l’Acte Uniforme portant organisation des procédures simplifiées de recouvrement et des voies d’exécution ;\n\nQu’en dépit des mises en demeure régulières adressées les {{dates_relances}}, le débiteur demeure défaillant sans cause légitime.`
+  },
+  {
+    id: 'clause-fond-social',
+    stage: 'Au fond & Discussion',
+    sourceFreq: '361/487 actes',
+    title: 'Moyen Social — Rupture abusive & Indemnités de licenciement',
+    text: `\n\n### Sur le caractère abusif de la rupture et les droits acquis\n\nAttendu que la rupture du contrat de travail intervenue le {{date_licenciement}} sans motif réel et sérieux ni respect de la procédure disciplinaire prévue par le Code du travail est manifestement abusive ;\n\nQu’il y a lieu d’allouer au travailleur :\n1. Indemnité compensatrice de préavis : {{montant_preavis}}\n2. Indemnité de licenciement : {{montant_indemnite_licenciement}}\n3. Dommages-intérêts pour licenciement abusif : {{montant_dommages_interets}}.`
+  },
+  {
+    id: 'clause-fond-sursis',
+    stage: 'Au fond & Discussion',
+    sourceFreq: '361/487 actes',
+    title: 'Moyen — Défenses à exécution provisoire / Sursis à exécution',
+    text: `\n\n### Sur l’urgence et les conséquences manifestement excessives de l’exécution\n\nAttendu que l’exécution immédiate de la décision entreprise entraînerait pour le concluant des conséquences manifestement excessives et irréversibles en ce que {{prejudice_execution}} ;\n\nQue les moyens d’appel / de pourvoi invoqués sont sérieux et de nature à entraîner la réformation de la décision querellée ; qu’il échet d’ordonner les défenses à exécution provisoire.`
+  },
+
+  // 6. DISPOSITIF — PAR CES MOTIFS (263/487 actes)
+  {
+    id: 'clause-dispositif-principal',
+    stage: 'Dispositif',
+    sourceFreq: '263/487 actes',
+    title: 'Dispositif complet (Principal, Subsidiaire & Dépens)',
+    text: `\n\n## PAR CES MOTIFS\n*Et tous autres à déduire ou suppléer même d’office :*\n\nPlaise à {{juridiction_appel}} de :\n\n**En la forme :**\n- Recevoir {{demandeur_nom}} en son présent acte / recours comme régulier en la forme et fait dans les délais légaux ;\n\n**Au fond :**\n- **Au principal :** {{demande_principale}} ;\n- **Subsidiairement :** {{demande_subsidiaire}} ;\n- Condamner {{defendeur_nom}} au paiement de la somme de **{{montant_principal}}** outre {{montant_dommages_interets}} à titre de dommages-intérêts ;\n- Condamner {{partie_succombante}} aux entiers dépens dont distraction au profit de Maître {{avocat_demandeur}}, Avocat aux offres de droit.`
+  },
+  {
+    id: 'clause-dispositif-execution',
+    stage: 'Dispositif',
+    sourceFreq: '263/487 actes',
+    title: 'Dispositif — Exécution provisoire & Astreinte comminatoire',
+    text: `\n\n- Ordonner l’exécution provisoire de la décision à intervenir nonobstant opposition ou appel et sans caution, vu l’urgence et le péril en la demeure ;\n- Assortir ladite condamnation d’une astreinte comminatoire de **{{montant_astreinte}}** par jour de retard à compter de la signification de la décision.`
+  },
+  {
+    id: 'clause-dispositif-rejet',
+    stage: 'Dispositif',
+    sourceFreq: '263/487 actes',
+    title: 'Dispositif en défense (Irrecevabilité & Rejet / Débouté)',
+    text: `\n\n## PAR CES MOTIFS\n\n- **À titre principal :** Déclarer le recours / l’action irrecevable pour défaut de qualité / forclusion ;\n- **Subsidiairement au fond :** Dire le demandeur non fondé en tous ses moyens et l’en débouter purement et simplement ;\n- Confirmer la décision entreprise en toutes ses dispositions et condamner l’appelant / demandeur aux entiers dépens.`
+  },
+
+  // 7. CLÔTURE, RÉSERVES & SIGNATURES (399/487 actes)
+  {
+    id: 'clause-cloture-judiciaire',
+    stage: 'Clôture & Réserves',
+    sourceFreq: '399/487 actes',
+    title: 'Clôture judiciaire (Sous toutes réserves & Profonds respects)',
+    text: `\n\n**SOUS TOUTES RÉSERVES.**\n\n**PROFONDS RESPECTS.**\n\nFait à {{ville_redaction}}, le {{date_acte}}.\n\n*Pour le Conseil,*\n**Maître {{avocat_demandeur}}**`
+  },
+  {
+    id: 'clause-cloture-signatures',
+    stage: 'Clôture & Réserves',
+    sourceFreq: '399/487 actes',
+    title: 'Mentions de clôture & Signatures des Parties',
+    text: `\n\nFait à {{ville_redaction}}, le {{date_acte}}, en {{nombre_exemplaires}} exemplaires originaux dont un pour chaque Partie.\n\n| Pour {{partie_a_nom}} | Pour {{partie_b_nom}} |\n| --- | --- |\n| *Lu et approuvé* | *Lu et approuvé* |`
+  },
+
+  // 8. BORDEREAU DE PIÈCES JOINTES (88/487 actes)
+  {
+    id: 'clause-bordereau-judiciaire',
+    stage: 'Bordereau de pièces',
+    sourceFreq: '88/487 actes',
+    title: 'Bordereau des pièces jointes (Contentieux & Appel/Cassation)',
+    text: `\n\n## BORDEREAU DES PIÈCES PRODUITES\n\n**Affaire :** {{demandeur_nom}} c/ {{defendeur_nom}} (Dossier N° {{numero_dossier}})\n\n1. Copie certifiée conforme de la décision attaquée N° {{numero_decision_attaquee}} en date du {{date_decision_attaquee}} ;\n2. Original de l’exploit de signification du ministère de Maître {{huissier_nom}}, Huissier de Justice, en date du {{date_signification}} ;\n3. Copie de l’acte de déclaration de recours / pourvoi N° {{numero_recours}} et quittance de consignation N° {{numero_quittance}} ;\n4. Pièces justificatives de la créance / du contrat : {{pieces_fond}} ;\n5. Correspondances, sommations et mises en demeure préalables : {{pieces_correspondances}}.\n\n**Soit {{nombre_pieces}} pièces communiquées sous toutes réserves.**`
+  },
+  {
+    id: 'clause-bordereau-inventaire',
+    stage: 'Bordereau de pièces',
+    sourceFreq: '88/487 actes',
+    title: 'Inventaire des pièces de fond & justificatifs comptables',
+    text: `\n\n### INVENTAIRE DES PIÈCES ANNEXÉES\n\n- **Pièce N° 1 :** Extrait RCCM / Pièce d’identité et pouvoirs du représentant légal ;\n- **Pièce N° 2 :** Contrat / Convention initiale signée le {{date_contrat}} ;\n- **Pièce N° 3 :** Décompte détaillé des sommes dues arrêté au {{date_arrete}} pour un total de {{montant_principal}} ;\n- **Pièce N° 4 :** Procès-verbal de constat / Mise en demeure du {{date_mise_en_demeure}}.\n\n*Certifié sincère et véritable, le {{date_acte}}.*`
+  },
+
+  // 9. CLAUSES CONTRACTUELLES HISTORIQUES
   {
     id: 'clause-nda',
+    stage: 'Clauses contractuelles',
     title: 'Clause de Confidentialité',
     text: '\n\nARTICLE — CONFIDENTIALITÉ\nChacune des Parties s’engage à garder strictement confidentielles toutes les informations juridiques, financières, techniques ou commerciales recueillies dans le cadre de l’exécution du présent contrat, pendant toute sa durée et pendant une période de cinq (5) ans suivant son expiration.'
   },
   {
     id: 'clause-termination',
+    stage: 'Clauses contractuelles',
     title: 'Clause de Résiliation',
     text: '\n\nARTICLE — RÉSILIATION POUR MANQUEMENT\nEn cas de manquement grave par l’une des Parties à l’une quelconque de ses obligations, l’autre Partie pourra résilier le présent contrat de plein droit trente (30) jours après l’envoi d’une mise en demeure par lettre recommandée avec accusé de réception demeurée infructueuse.'
   },
   {
     id: 'clause-law',
+    stage: 'Clauses contractuelles',
     title: 'Loi Applicable & Juridiction',
     text: '\n\nARTICLE — LOI APPLICABLE ET COMPÉTENCE JURIDICTIONNELLE\nLe présent contrat est régi par le droit applicable au siège du rédacteur. Tout différend relatif à sa validité, son interprétation ou son exécution sera soumis, à défaut d’accord amiable dans un délai de trente (30) jours, à la compétence exclusive des tribunaux compétents.'
   },
   {
     id: 'clause-payment',
+    stage: 'Clauses contractuelles',
     title: 'Modalités de Règlement',
     text: '\n\nARTICLE — HONORAIRES ET RÈGLEMENT\nLes sommes dues en exécution des présentes sont payables à trente (30) jours date de facture par virement bancaire. Tout retard de paiement entraînera de plein droit l’application de pénalités de retard exigibles sans rappel préalable.'
   },
   {
     id: 'clause-force',
+    stage: 'Clauses contractuelles',
     title: 'Force Majeure',
     text: '\n\nARTICLE — FORCE MAJEURE\nAucune des Parties ne pourra être tenue responsable d’un retard ou d’un défaut d’exécution résultant d’un événement de force majeure présentant les caractères d’imprévisibilité, d’irrésistibilité et d’extériorité reconnus par la jurisprudence.'
   }

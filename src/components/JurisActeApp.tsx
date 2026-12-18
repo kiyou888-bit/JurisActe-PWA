@@ -36,6 +36,8 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import {
   CaseFile,
+  CLAUSE_STAGES,
+  ClauseStage,
   DEFAULT_CLAUSES,
   DocumentStatus,
   INITIAL_ACTS,
@@ -197,6 +199,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [selectedCaseId, setSelectedCaseId] = useState<string>(cases[0]?.id ?? '');
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
   const [actViewMode, setActViewMode] = useState<'edit' | 'preview'>('preview');
+  const [actClauseStage, setActClauseStage] = useState<'Toutes' | ClauseStage>('Toutes');
   const [isImportingMd, setIsImportingMd] = useState(false);
 
   const fileImportRef = useRef<HTMLInputElement>(null);
@@ -497,11 +500,20 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     );
   }, [cases, searchQuery]);
 
-  // Combined clauses (JuriAct Cloud clauses + built-in OHADA/standard clauses)
+  // Combined clauses (JuriAct Cloud clauses + built-in OHADA/procedural stage clauses)
   const availableClauses = useMemo(() => {
-    const cloudMapped = cloudClauses.map((c) => ({
+    const cloudMapped: Array<{
+      id: string;
+      title: string;
+      stage?: ClauseStage;
+      sourceFreq?: string;
+      text: string;
+      isCloud: boolean;
+    }> = cloudClauses.map((c) => ({
       id: c.id,
       title: c.title,
+      stage: undefined,
+      sourceFreq: undefined,
       text: `\n\n${c.title.toUpperCase()}\n${c.body}`,
       isCloud: true,
     }));
@@ -1997,6 +2009,52 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                         </div>
                       </div>
 
+                      {actViewMode === 'edit' && !selectedAct.isLockedFinal && (
+                        <div className="no-print border border-slate-200 rounded-lg p-3.5 bg-[#f8fafc] space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-800">
+                              Insérer une clause-type par étape (En-tête → Bordereau de pièces) :
+                            </span>
+                            <select
+                              value={actClauseStage}
+                              onChange={(e) => setActClauseStage(e.target.value as 'Toutes' | ClauseStage)}
+                              aria-label="Filtrer les clauses par étape"
+                              className="bg-white border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                            >
+                              <option value="Toutes">Toutes étapes ({availableClauses.length})</option>
+                              {CLAUSE_STAGES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                            {availableClauses
+                              .filter(
+                                (c) =>
+                                  actClauseStage === 'Toutes' ||
+                                  (c.stage || 'Clauses contractuelles') === actClauseStage
+                              )
+                              .map((clause) => (
+                                <button
+                                  key={clause.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const nextContent = `${selectedAct.content.trimEnd()}${clause.text}`;
+                                    handleEditActField(selectedAct.id, { content: nextContent });
+                                    notify(`Clause « ${clause.title} » insérée dans l’acte.`);
+                                  }}
+                                  className="inline-flex items-center gap-1 border border-slate-200 bg-white hover:bg-blue-50 hover:border-[#1e3a8a]/40 text-slate-700 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap"
+                                >
+                                  <PlusCircle className="h-3 w-3 text-[#1e3a8a] shrink-0" />
+                                  <span>{clause.title}</span>
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      )}
+
                       <div>
                         <label className="no-print block text-xs font-medium text-slate-600 mb-1">
                           {actViewMode === 'preview' ? 'Aperçu mis en forme (Markdown)' : 'Corps de l’acte (Markdown pris en charge)'}
@@ -2209,22 +2267,43 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     </div>
 
                     {/* One-click Clause Inserter */}
-                    <div className="no-print pt-1">
-                      <div className="text-xs font-medium text-slate-600 mb-2">
-                        Insérer une clause type ({availableClauses.length}) :
+                    <div className="no-print pt-1 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-slate-600">
+                          Insérer une clause type ({availableClauses.length}) :
+                        </span>
+                        <select
+                          value={actClauseStage}
+                          onChange={(e) => setActClauseStage(e.target.value as 'Toutes' | ClauseStage)}
+                          aria-label="Filtrer les clauses par étape"
+                          className="bg-[#f8fafc] border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                        >
+                          <option value="Toutes">Toutes étapes</option>
+                          {CLAUSE_STAGES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        {availableClauses.map((clause) => (
-                          <button
-                            key={clause.id}
-                            type="button"
-                            onClick={() => handleInsertClause(clause.text)}
-                            className="inline-flex items-center gap-1 border border-slate-200 bg-[#f8fafc] hover:bg-slate-100 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap"
-                          >
-                            <PlusCircle className="h-3.5 w-3.5 text-[#1e3a8a]" />
-                            <span>{clause.title}</span>
-                          </button>
-                        ))}
+                      <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-2 border border-slate-200 rounded-lg bg-[#f8fafc]">
+                        {availableClauses
+                          .filter(
+                            (c) =>
+                              actClauseStage === 'Toutes' ||
+                              (c.stage || 'Clauses contractuelles') === actClauseStage
+                          )
+                          .map((clause) => (
+                            <button
+                              key={clause.id}
+                              type="button"
+                              onClick={() => handleInsertClause(clause.text)}
+                              className="inline-flex items-center gap-1 border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap"
+                            >
+                              <PlusCircle className="h-3.5 w-3.5 text-[#1e3a8a] shrink-0" />
+                              <span>{clause.title}</span>
+                            </button>
+                          ))}
                       </div>
                     </div>
 

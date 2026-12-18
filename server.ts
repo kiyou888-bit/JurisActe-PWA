@@ -123,13 +123,16 @@ Return a valid JSON object with the following fields:
           client?: string;
           content?: string;
         }>;
-        clausesContext?: Array<{ title?: string; body?: string }>;
+        clausesContext?: Array<{ stage?: string; title?: string; body?: string }>;
       };
 
-      if (!Array.isArray(sourceActs) || sourceActs.length === 0) {
+      if (
+        (!Array.isArray(sourceActs) || sourceActs.length === 0) &&
+        (!Array.isArray(clausesContext) || clausesContext.length === 0)
+      ) {
         return res.status(400).json({
           success: false,
-          error: 'Sélectionnez au moins un acte ou modèle source pour construire le modèle standard.',
+          error: 'Sélectionnez au moins un acte source ou une clause-type pour construire le modèle standard.',
         });
       }
 
@@ -144,8 +147,8 @@ Return a valid JSON object with the following fields:
         'Contrats & Autre',
       ];
 
-      const selectedSources = sourceActs.slice(0, 6);
-      const maxCharsPerSource = Math.max(3500, Math.floor(32000 / selectedSources.length));
+      const selectedSources = (sourceActs || []).slice(0, 6);
+      const maxCharsPerSource = Math.max(3500, Math.floor(32000 / Math.max(1, selectedSources.length)));
 
       const sourcesBlock = selectedSources
         .map((src, idx) => {
@@ -164,22 +167,33 @@ Return a valid JSON object with the following fields:
 
       const clausesBlock =
         Array.isArray(clausesContext) && clausesContext.length > 0
-          ? '\n\nCLAUSES TYPES À INTÉGRER OU PROPOSER EN OPTION:\n' +
+          ? '\n\nCLAUSES-TYPES RETENUES PAR ÉTAPE (DE L’EN-TÊTE AU BORDEREAU DE PIÈCES) :\n' +
             clausesContext
-              .slice(0, 8)
-              .map((c, idx) => `- [${idx + 1}] ${c.title || 'Clause'}: ${String(c.body || '').slice(0, 1200)}`)
+              .slice(0, 18)
+              .map(
+                (c, idx) =>
+                  `- [${idx + 1}${c.stage ? ` · ${c.stage}` : ''}] ${c.title || 'Clause'}: ${String(c.body || '').slice(0, 1200)}`
+              )
               .join('\n')
           : '';
 
       const systemInstruction = `Tu es un juriste rédacteur principal spécialisé en droit OHADA, droit camerounais et procédure francophone (civil, commercial, recouvrement, social, administratif, pénal et cassation).
 
-Ta mission est d'analyser intelligemment plusieurs actes juridiques existants fournis par l'utilisateur afin de CONSTRUIRE UN MODÈLE STANDARD RÉUTILISABLE, structuré en Markdown propre et prêt à être rempli ou téléchargé.
+Ta mission est d'analyser intelligemment les actes juridiques existants et les clauses-types retenues afin de CONSTRUIRE UN MODÈLE STANDARD RÉUTILISABLE, structuré en Markdown propre et prêt à être rempli ou téléchargé.
 
 Règles impératives :
-1. Synthétise les meilleures formulations, la structure procédurale canonique (en-tête juridictionnel, qualité des parties, visas/textes applicables, exposé des faits et de la procédure, discussion/moyens en la forme et au fond, dispositif « PAR CES MOTIFS », date et signature) issues des sources.
+1. Respecte strictement la progression procédurale complète d'un acte de bout en bout selon sa nature :
+   - 1) En-tête & Juridiction (République, Cour/Tribunal, Pourvoi/Dossier N°, Intitulé de l'acte)
+   - 2) Désignation des parties (POUR / CONTRE ou Comparution avec Conseils / RCCM)
+   - 3) Visas procéduraux & Rappel des faits et de la procédure
+   - 4) En la forme (recevabilité, délais, consignation ou exceptions)
+   - 5) Au fond (moyens de droit et discussion juridique)
+   - 6) Dispositif (« PAR CES MOTIFS », demandes principales, subsidiaires, dépens)
+   - 7) Clôture & Réserves (« SOUS TOUTES RÉSERVES », « PROFONDS RESPECTS », lieu, date, signature)
+   - 8) Bordereau de pièces jointes (inventaire numéroté des pièces produites)
 2. Remplace TOUTES les données nominatives et spécifiques aux dossiers d'origine (noms des parties, avocats, dates précises, montants, numéros de dossier/RCCM/pourvoi, adresses, juridictions spécifiques si variables, faits propres) par des variables explicites entre doubles accolades en snake_case ASCII : ex. {{demandeur_nom}}, {{demandeur_domicile}}, {{defendeur_nom}}, {{juridiction}}, {{date_acte}}, {{montant_principal}}, {{expose_faits}}.
-3. Déclare CHAQUE variable utilisée dans le champ "fields" avec un libellé clair en français, un type adapté ("text", "textarea", "date", "number", "select"), une section logique (ex. "Juridiction & En-tête", "Parties", "Faits & Moyens", "Dispositif"), un placeholder réaliste et required (boolean).
-4. Propose 2 à 4 clauses ou paragraphes optionnels pertinents dans "optionalClauses" (ex. exécution provisoire, astreinte, article 700 / dépens, réserve de droits, demande reconventionnelle), pouvant eux-mêmes contenir des {{variables}}.
+3. Déclare CHAQUE variable utilisée dans le champ "fields" avec un libellé clair en français, un type adapté ("text", "textarea", "date", "number", "select"), une section logique ("En-tête & Juridiction", "Parties", "Faits & Procédure", "Moyens & Dispositif", "Bordereau de pièces"), un placeholder réaliste et required (boolean).
+4. Propose 3 à 6 clauses ou paragraphes optionnels pertinents dans "optionalClauses" couvrant différentes étapes (ex. recevabilité/exception en la forme, exécution provisoire/astreinte, dommages-intérêts/dépens, bordereau détaillé des pièces), pouvant eux-mêmes contenir des {{variables}}.
 5. Rédige "body" en Markdown structuré (#, ##, **gras**, listes numérotées) sans artefacts de numérisation (-- page N --, numéros de page isolés, fautes manifestes de césure).
 6. Le champ "category" doit être STRICTEMENT l'une des valeurs suivantes : ${allowedCategories.join(' | ')}.`;
 

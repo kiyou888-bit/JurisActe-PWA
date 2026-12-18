@@ -23,6 +23,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { CLAUSE_STAGES, ClauseStage } from '../data/legalDefaults';
 import {
   FirestoreTemplate,
   FirestoreTemplateClause,
@@ -53,6 +54,8 @@ export interface StandardTemplate extends FirestoreTemplate {
 interface ClauseOption {
   id: string;
   title: string;
+  stage?: ClauseStage;
+  sourceFreq?: string;
   text: string;
   isCloud: boolean;
 }
@@ -245,6 +248,19 @@ export default function TemplateBuilderSection({
   const [targetCategory, setTargetCategory] = useState<JuriActCategory>('Cassation & Mémoires');
   const [instructions, setInstructions] = useState('');
   const [includeClauses, setIncludeClauses] = useState(true);
+  const [clauseStageFilter, setClauseStageFilter] = useState<'Toutes' | ClauseStage>('Toutes');
+  const [editStageFilter, setEditStageFilter] = useState<'Toutes' | ClauseStage>('Toutes');
+  const [selectedClauseIds, setSelectedClauseIds] = useState<string[]>([
+    'clause-entete-cs',
+    'clause-parties-contentieux',
+    'clause-visas-ouverture',
+    'clause-faits-rappel',
+    'clause-forme-recevabilite',
+    'clause-fond-cassation',
+    'clause-dispositif-principal',
+    'clause-cloture-judiciaire',
+    'clause-bordereau-judiciaire',
+  ]);
 
   const [isBuilding, setIsBuilding] = useState(false);
   const [buildError, setBuildError] = useState<string | null>(null);
@@ -349,9 +365,53 @@ export default function TemplateBuilderSection({
     );
   };
 
+  const selectedClauses = useMemo(() => {
+    const idSet = new Set(selectedClauseIds);
+    const stageOrder = new Map<string, number>(CLAUSE_STAGES.map((s, idx) => [s, idx]));
+    return availableClauses
+      .filter((c) => idSet.has(c.id))
+      .sort((a, b) => {
+        const oa = a.stage ? (stageOrder.get(a.stage) ?? 99) : 99;
+        const ob = b.stage ? (stageOrder.get(b.stage) ?? 99) : 99;
+        return oa - ob;
+      });
+  }, [availableClauses, selectedClauseIds]);
+
+  const filteredStageClauses = useMemo(() => {
+    if (clauseStageFilter === 'Toutes') return availableClauses;
+    return availableClauses.filter((c) => (c.stage || 'Clauses contractuelles') === clauseStageFilter);
+  }, [availableClauses, clauseStageFilter]);
+
+  const filteredEditStageClauses = useMemo(() => {
+    if (editStageFilter === 'Toutes') return availableClauses;
+    return availableClauses.filter((c) => (c.stage || 'Clauses contractuelles') === editStageFilter);
+  }, [availableClauses, editStageFilter]);
+
+  const toggleClauseSelection = (id: string) => {
+    setSelectedClauseIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectFullPipelineClauses = () => {
+    setSelectedClauseIds([
+      'clause-entete-cs',
+      'clause-parties-contentieux',
+      'clause-visas-ouverture',
+      'clause-faits-rappel',
+      'clause-forme-recevabilite',
+      'clause-fond-cassation',
+      'clause-dispositif-principal',
+      'clause-cloture-judiciaire',
+      'clause-bordereau-judiciaire',
+    ]);
+    setIncludeClauses(true);
+    onNotify('Parcours complet sélectionné : de l’En-tête au Bordereau de pièces.');
+  };
+
   const handleBuildStandardTemplate = async () => {
-    if (selectedSources.length === 0) {
-      setBuildError('Sélectionnez au moins un acte source ou cliquez sur un type d’acte ci-dessus.');
+    if (selectedSources.length === 0 && (!includeClauses || selectedClauses.length === 0)) {
+      setBuildError('Sélectionnez au moins un acte source ou des clauses-types ci-dessus.');
       return;
     }
     setIsBuilding(true);
@@ -359,10 +419,11 @@ export default function TemplateBuilderSection({
 
     try {
       const clausesContext = includeClauses
-        ? availableClauses
-            .filter((c) => c.title.length > 0)
-            .slice(0, 6)
-            .map((c) => ({ title: c.title, body: c.text }))
+        ? selectedClauses.slice(0, 18).map((c) => ({
+            stage: c.stage,
+            title: c.title,
+            body: c.text,
+          }))
         : [];
 
       const response = await fetch('/api/build-standard-template', {
@@ -434,73 +495,135 @@ export default function TemplateBuilderSection({
   };
 
   const handleBuildLocalStandardTemplate = () => {
-    if (selectedSources.length === 0) {
-      setBuildError('Sélectionnez au moins un acte source ou cliquez sur un type d’acte ci-dessus.');
+    const activeClauses = includeClauses ? selectedClauses : [];
+    if (selectedSources.length === 0 && activeClauses.length === 0) {
+      setBuildError('Sélectionnez au moins un acte source ou cochez des clauses-types par étape.');
       return;
     }
     setBuildError(null);
 
+    let body = '';
     const primary = selectedSources[0];
-    let body = primary.content.trim();
 
-    // Parameterize recurring party/date/reference/amount blocks into {{variables}}
-    body = body
-      .replace(/^--\s*page\s+\d+\s*--$/gim, '')
-      .replace(/(^|\n)(POUR\s*[:.]\s*)([^\n]+)/gi, '$1$2{{demandeur_nom}}')
-      .replace(/(^|\n)(CONTRE\s*[:.]\s*)([^\n]+)/gi, '$1$2{{defendeur_nom}}')
-      .replace(/(^|\n)(AFF(?:AIRE)?\s*[:.]\s*)([^\n]+)/gi, '$1$2{{demandeur_nom}} c/ {{defendeur_nom}}')
-      .replace(
-        /(POURVOI|DOSSIER|RECOURS|ORDONNANCE|ARR[ÊE]T|JUGEMENT)([ \t]*N°[ \t]*)([A-Z0-9][A-Z0-9./-]{1,28})/gi,
-        '$1$2{{numero_dossier}}'
-      )
-      .replace(/\b(\d{1,2}\s+(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)\s+\d{4}|\d{2}\/\d{2}\/\d{4})\b/gi, '{{date_acte}}')
-      .replace(/\b(\d{1,3}(?:[\s.]\d{3})+\s*(?:F\.?\s*CFA|FCFA|EUR|euros?))\b/gi, '{{montant_principal}}');
+    if (selectedSources.length > 0) {
+      body = primary.content.trim()
+        .replace(/^--\s*page\s+\d+\s*--$/gim, '')
+        .replace(/(^|\n)(POUR\s*[:.]\s*)([^\n]+)/gi, '$1$2{{demandeur_nom}}')
+        .replace(/(^|\n)(CONTRE\s*[:.]\s*)([^\n]+)/gi, '$1$2{{defendeur_nom}}')
+        .replace(/(^|\n)(AFF(?:AIRE)?\s*[:.]\s*)([^\n]+)/gi, '$1$2{{demandeur_nom}} c/ {{defendeur_nom}}')
+        .replace(
+          /(POURVOI|DOSSIER|RECOURS|ORDONNANCE|ARR[ÊE]T|JUGEMENT)([ \t]*N°[ \t]*)([A-Z0-9][A-Z0-9./-]{1,28})/gi,
+          '$1$2{{numero_dossier}}'
+        )
+        .replace(/\b(\d{1,2}\s+(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)\s+\d{4}|\d{2}\/\d{2}\/\d{4})\b/gi, '{{date_acte}}')
+        .replace(/\b(\d{1,3}(?:[\s.]\d{3})+\s*(?:F\.?\s*CFA|FCFA|EUR|euros?))\b/gi, '{{montant_principal}}');
 
-    if (selectedSources.length > 1) {
-      const extraSections = selectedSources
-        .slice(1)
-        .map((src, idx) => {
-          const excerpt = src.content
-            .replace(/^--\s*page\s+\d+\s*--$/gim, '')
-            .trim()
-            .slice(0, 1200);
-          return `\n\n---\n### Variante structurée (Source ${idx + 2} · ${src.reference})\n\n${excerpt}`;
-        })
-        .join('');
-      body += extraSections;
+      if (selectedSources.length > 1) {
+        const extraSections = selectedSources
+          .slice(1)
+          .map((src, idx) => {
+            const excerpt = src.content
+              .replace(/^--\s*page\s+\d+\s*--$/gim, '')
+              .trim()
+              .slice(0, 1200);
+            return `\n\n---\n### Variante structurée (Source ${idx + 2} · ${src.reference})\n\n${excerpt}`;
+          })
+          .join('');
+        body += extraSections;
+      }
+
+      if (activeClauses.length > 0) {
+        const endClauses = activeClauses.filter(
+          (c) =>
+            c.stage === 'Dispositif' ||
+            c.stage === 'Clôture & Réserves' ||
+            c.stage === 'Bordereau de pièces'
+        );
+        if (endClauses.length > 0) {
+          body +=
+            '\n\n---\n' +
+            endClauses.map((c) => c.text.trim()).join('\n\n');
+        }
+      }
+    } else {
+      // Pure stage-by-stage construction from En-tête to Bordereau de pièces
+      body = activeClauses.map((c) => c.text.trim()).join('\n\n');
     }
 
-    const baseFields: FirestoreTemplateField[] = [
-      { key: 'demandeur_nom', label: 'Demandeur / Requérant', type: 'text', section: 'Parties', placeholder: 'Nom ou dénomination sociale', required: true },
-      { key: 'defendeur_nom', label: 'Défendeur / Intimé', type: 'text', section: 'Parties', placeholder: 'Nom ou dénomination sociale', required: true },
-      { key: 'numero_dossier', label: 'Numéro de dossier / pourvoi', type: 'text', section: 'Procédure', placeholder: 'Ex. 124/CIV/2026', required: false },
-      { key: 'date_acte', label: 'Date de l’acte', type: 'date', section: 'Procédure', placeholder: '', required: true },
-      { key: 'montant_principal', label: 'Montant principal', type: 'text', section: 'Demandes', placeholder: 'Ex. 5 000 000 FCFA', required: false },
-    ];
+    const knownFieldCatalog: Record<string, Omit<FirestoreTemplateField, 'key'>> = {
+      section_juridiction: { label: 'Section / Chambre', type: 'text', section: 'En-tête & Juridiction', placeholder: 'Ex. SOCIALE / CIVILE', required: true },
+      numero_pourvoi: { label: 'Numéro de pourvoi', type: 'text', section: 'En-tête & Juridiction', placeholder: 'Ex. 124/REP/2026', required: false },
+      numero_dossier: { label: 'Numéro de dossier / RG', type: 'text', section: 'En-tête & Juridiction', placeholder: 'Ex. 098/S/2026', required: false },
+      intitule_acte: { label: 'Intitulé de l’acte', type: 'text', section: 'En-tête & Juridiction', placeholder: 'Ex. MÉMOIRE AMPLIATIF', required: true },
+      juridiction: { label: 'Juridiction saisie', type: 'text', section: 'En-tête & Juridiction', placeholder: 'Ex. Tribunal de Grande Instance du Wouri', required: true },
+      juridiction_appel: { label: 'Haute Cour / Juridiction', type: 'text', section: 'Visas & Procédure', placeholder: 'Ex. LA COUR SUPRÊME', required: true },
+      juridiction_origine: { label: 'Juridiction d’origine', type: 'text', section: 'Visas & Procédure', placeholder: 'Ex. Cour d’Appel du Littoral', required: false },
+      demandeur_nom: { label: 'Demandeur / Requérant', type: 'text', section: 'Parties', placeholder: 'Nom ou dénomination sociale', required: true },
+      demandeur_domicile: { label: 'Domicile / Siège du demandeur', type: 'text', section: 'Parties', placeholder: 'Ville, quartier, BP', required: false },
+      avocat_demandeur: { label: 'Conseil du demandeur', type: 'text', section: 'Parties', placeholder: 'Nom de l’Avocat', required: false },
+      defendeur_nom: { label: 'Défendeur / Intimé', type: 'text', section: 'Parties', placeholder: 'Nom ou dénomination sociale', required: true },
+      defendeur_domicile: { label: 'Domicile / Siège du défendeur', type: 'text', section: 'Parties', placeholder: 'Ville, quartier, BP', required: false },
+      avocat_defendeur: { label: 'Conseil du défendeur', type: 'text', section: 'Parties', placeholder: 'Nom de l’Avocat', required: false },
+      expose_faits: { label: 'Exposé détaillé des faits', type: 'textarea', section: 'Faits & Procédure', placeholder: 'Chronologie factuelle du litige...', required: true },
+      texte_loi_viole: { label: 'Texte de loi ou Acte Uniforme visé', type: 'text', section: 'Au fond & Moyens', placeholder: 'Ex. Art. 258 CPCC / Art. 10 AUPSRVE', required: false },
+      grief_decision: { label: 'Grief formulé contre la décision', type: 'textarea', section: 'Au fond & Moyens', placeholder: 'En ce que la décision attaquée a...', required: false },
+      regle_droit_applicable: { label: 'Règle de droit applicable', type: 'textarea', section: 'Au fond & Moyens', placeholder: 'Alors que selon la loi...', required: false },
+      demande_principale: { label: 'Demande principale (Dispositif)', type: 'textarea', section: 'Dispositif', placeholder: 'Annuler / Casser / Condamner...', required: true },
+      demande_subsidiaire: { label: 'Demande subsidiaire', type: 'textarea', section: 'Dispositif', placeholder: 'Ordonner une expertise / Réduire...', required: false },
+      montant_principal: { label: 'Montant principal', type: 'text', section: 'Dispositif', placeholder: 'Ex. 5 000 000 FCFA', required: false },
+      montant_dommages_interets: { label: 'Dommages-intérêts', type: 'text', section: 'Dispositif', placeholder: 'Ex. 1 000 000 FCFA', required: false },
+      ville_redaction: { label: 'Ville de rédaction', type: 'text', section: 'Clôture & Réserves', placeholder: 'Ex. Douala / Yaoundé', required: true },
+      date_acte: { label: 'Date de l’acte', type: 'date', section: 'Clôture & Réserves', placeholder: '', required: true },
+      pieces_fond: { label: 'Pièces justificatives de fond', type: 'textarea', section: 'Bordereau de pièces', placeholder: 'Contrats, factures, relevés...', required: false },
+      nombre_pieces: { label: 'Nombre total de pièces', type: 'number', section: 'Bordereau de pièces', placeholder: 'Ex. 5', required: false },
+    };
 
-    const usedKeys = new Set(Array.from(body.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}/g)).map((m) => m[1]));
-    const activeFields = baseFields.filter((f) => usedKeys.has(f.key));
-    const optionalClauses: FirestoreTemplateClause[] = includeClauses
-      ? availableClauses.slice(0, 4).map((c, idx) => ({
-          key: `clause_${idx + 1}`,
-          title: c.title,
-          body: c.text.trim(),
-          defaultEnabled: idx === 0,
-        }))
-      : [];
+    const usedKeys = Array.from(new Set(Array.from(body.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}/g)).map((m) => m[1])));
+    const fields: FirestoreTemplateField[] = usedKeys.map((key) => {
+      const known = knownFieldCatalog[key];
+      if (known) return { key, ...known };
+      return {
+        key,
+        label: key
+          .split('_')
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' '),
+        type: key.includes('date') ? 'date' : key.includes('faits') || key.includes('pieces') || key.includes('grief') ? 'textarea' : 'text',
+        section: 'Champs complémentaires',
+        placeholder: '',
+        required: false,
+      };
+    });
+
+    const optionalClauses: FirestoreTemplateClause[] = activeClauses.map((c, idx) => ({
+      key: `clause_${idx + 1}`,
+      title: c.stage ? `[${c.stage}] ${c.title}` : c.title,
+      body: c.text.trim(),
+      defaultEnabled: false,
+    }));
 
     const now = new Date().toISOString();
     const built: StandardTemplate = {
       id: `std_${Date.now()}`,
       ownerId: 'local',
-      title: targetTitle.trim() || `Modèle standard — ${primary.title.slice(0, 90)}`,
-      category: targetCategory || normalizeCategory(primary.category),
+      title:
+        targetTitle.trim() ||
+        (primary
+          ? `Modèle standard — ${primary.title.slice(0, 90)}`
+          : `Modèle standard multi-étapes (${activeClauses.length} clauses)`),
+      category: targetCategory || (primary ? normalizeCategory(primary.category) : 'Cassation & Mémoires'),
       referenceCode: `MOD-${String(localTemplates.length + 1).padStart(3, '0')}`,
-      description: `Modèle standard assemblé localement à partir de ${selectedSources.length} acte(s) existant(s).`,
-      sourceSynthesisNote: `Assemblage local déterministe depuis ${selectedSources.map((s) => s.reference).join(', ')}.`,
+      description:
+        selectedSources.length > 0
+          ? `Modèle standard assemblé localement depuis ${selectedSources.length} acte(s) et ${activeClauses.length} clause(s)-type.`
+          : `Modèle standard structuré étape par étape (${activeClauses.length} clauses de l’En-tête au Bordereau).`,
+      sourceSynthesisNote:
+        selectedSources.length > 0
+          ? `Assemblage local déterministe depuis ${selectedSources.map((s) => s.reference).join(', ')} avec ${activeClauses.length} clause(s)-type.`
+          : `Assemblage par étapes (${activeClauses.map((c) => c.stage || c.title).join(' → ')}).`,
       sourceActRefs: selectedSources.map((s) => ({ id: s.id, title: s.title, reference: s.reference })),
       body,
-      fields: activeFields.length > 0 ? activeFields : baseFields.slice(0, 3),
+      fields,
       optionalClauses,
       storageOrigin: 'local',
       createdAt: now,
@@ -510,9 +633,9 @@ export default function TemplateBuilderSection({
     onAddLocalTemplate(built);
     setActiveTemplateId(built.id);
     setFillValues({});
-    setEnabledClauses(optionalClauses.filter((c) => c.defaultEnabled).map((c) => c.key));
+    setEnabledClauses([]);
     setTemplateTab('structure');
-    onNotify(`Modèle standard « ${built.title} » assemblé hors-ligne.`);
+    onNotify(`Modèle standard « ${built.title} » assemblé (${fields.length} variables).`);
   };
 
   const handleImportTemplateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -939,17 +1062,85 @@ export default function TemplateBuilderSection({
               />
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeClauses}
-                onChange={(e) => setIncludeClauses(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-[#1e3a8a]"
-              />
-              <span>
-                Associer la bibliothèque de clauses ({availableClauses.length} disponibles)
-              </span>
-            </label>
+            <div className="space-y-2.5 border border-slate-200 rounded-lg p-3 bg-[#f8fafc]">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeClauses}
+                    onChange={(e) => setIncludeClauses(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-[#1e3a8a]"
+                  />
+                  <span>
+                    Clauses-types par étape ({selectedClauses.length}/{availableClauses.length})
+                  </span>
+                </label>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={handleSelectFullPipelineClauses}
+                    className="text-[#1e3a8a] font-medium hover:underline"
+                  >
+                    En-tête → Bordereau
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClauseIds([])}
+                    className="text-slate-500 hover:text-slate-800"
+                  >
+                    Aucune
+                  </button>
+                </div>
+              </div>
+
+              {includeClauses && (
+                <>
+                  <select
+                    value={clauseStageFilter}
+                    onChange={(e) => setClauseStageFilter(e.target.value as 'Toutes' | ClauseStage)}
+                    aria-label="Filtrer les clauses-types par étape"
+                    className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                  >
+                    <option value="Toutes">Toutes les étapes (En-tête → Bordereau de pièces)</option>
+                    {CLAUSE_STAGES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="max-h-44 overflow-y-auto divide-y divide-slate-200 border border-slate-200 rounded-md bg-white">
+                    {filteredStageClauses.map((clause) => {
+                      const checked = selectedClauseIds.includes(clause.id);
+                      return (
+                        <label
+                          key={clause.id}
+                          className={`flex items-start gap-2 px-2.5 py-2 cursor-pointer text-[11px] ${
+                            checked ? 'bg-blue-50/60' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleClauseSelection(clause.id)}
+                            className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-[#1e3a8a] shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-slate-800 truncate">
+                              {clause.title}
+                            </div>
+                            <div className="text-[10px] text-slate-500 truncate">
+                              {clause.stage || 'Clause'}
+                              {clause.sourceFreq ? ` · ${clause.sourceFreq}` : ''}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
 
             {buildError && (
               <div className="bg-red-50 border border-red-200 text-red-900 rounded-lg p-3 text-xs leading-relaxed">
@@ -961,7 +1152,7 @@ export default function TemplateBuilderSection({
               <button
                 type="button"
                 onClick={handleBuildStandardTemplate}
-                disabled={isBuilding || selectedSources.length === 0}
+                disabled={isBuilding || (selectedSources.length === 0 && (!includeClauses || selectedClauses.length === 0))}
                 className="w-full bg-[#1e3a8a] hover:bg-[#172e6e] disabled:opacity-50 text-white py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
               >
                 {isBuilding ? (
@@ -979,11 +1170,11 @@ export default function TemplateBuilderSection({
               <button
                 type="button"
                 onClick={handleBuildLocalStandardTemplate}
-                disabled={isBuilding || selectedSources.length === 0}
+                disabled={isBuilding || (selectedSources.length === 0 && (!includeClauses || selectedClauses.length === 0))}
                 className="w-full border border-slate-200 bg-[#f8fafc] hover:bg-slate-100 disabled:opacity-50 text-slate-800 py-2 px-4 rounded-lg text-xs font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
               >
                 <Wand2 className="h-3.5 w-3.5 text-[#1e3a8a]" />
-                <span>Assembler hors-ligne (sans serveur)</span>
+                <span>Assembler hors-ligne (actes + clauses-types)</span>
               </button>
             </div>
           </div>
@@ -1485,6 +1676,62 @@ export default function TemplateBuilderSection({
                       </select>
                     </div>
                   </div>
+
+                  {activeTemplate.storageOrigin !== 'cloud' && (
+                    <div className="border border-slate-200 rounded-lg p-3.5 bg-[#f8fafc] space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800">
+                          Insérer une clause-type par étape (de l’En-tête au Bordereau de pièces) :
+                        </span>
+                        <select
+                          value={editStageFilter}
+                          onChange={(e) => setEditStageFilter(e.target.value as 'Toutes' | ClauseStage)}
+                          className="bg-white border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                        >
+                          <option value="Toutes">Toutes étapes</option>
+                          {CLAUSE_STAGES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                        {filteredEditStageClauses.map((clause) => (
+                          <button
+                            key={clause.id}
+                            type="button"
+                            onClick={() => {
+                              const nextBody = `${activeTemplate.body.trimEnd()}${clause.text}`;
+                              const existingKeys = new Set(activeTemplate.fields.map((f) => f.key));
+                              const newKeys = Array.from(
+                                new Set(Array.from(clause.text.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}/g)).map((m) => m[1]))
+                              ).filter((k) => !existingKeys.has(k));
+                              const addedFields: FirestoreTemplateField[] = newKeys.map((key) => ({
+                                key,
+                                label: key
+                                  .split('_')
+                                  .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+                                  .join(' '),
+                                type: key.includes('date') ? 'date' : 'text',
+                                section: clause.stage || 'Champs complémentaires',
+                                placeholder: '',
+                                required: false,
+                              }));
+                              onUpdateLocalTemplate(activeTemplate.id, {
+                                body: nextBody,
+                                fields: [...activeTemplate.fields, ...addedFields],
+                              });
+                              onNotify(`Clause « ${clause.title} » ajoutée au modèle.`);
+                            }}
+                            className="border border-slate-200 bg-white hover:bg-blue-50 hover:border-[#1e3a8a]/40 text-slate-800 px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap"
+                          >
+                            + {clause.title}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
