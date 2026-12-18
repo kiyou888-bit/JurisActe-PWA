@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   Scale,
   FileText,
@@ -21,7 +22,13 @@ import {
   SlidersHorizontal,
   Menu,
   X,
-  PlusCircle
+  PlusCircle,
+  Cloud,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  Save,
+  Lock
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -35,6 +42,22 @@ import {
   LegalContract
 } from '../data/legalDefaults';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWA';
+import { auth, googleProvider } from '../firebase';
+import {
+  createFirestoreAct,
+  createFirestoreClause,
+  deleteFirestoreAct,
+  ensureUserProfile,
+  FirestoreAct,
+  FirestoreActStatus,
+  FirestoreClause,
+  FirestoreTemplate,
+  JURIACT_CATEGORIES,
+  loadJuriActWorkspace,
+  normalizeCategory,
+  renderActText,
+  updateFirestoreAct
+} from '../services/juriactFirestore';
 
 type Section = 'dashboard' | 'acts' | 'contracts' | 'cases' | 'settings';
 
@@ -71,6 +94,18 @@ function downloadTextFile(filename: string, content: string, mime = 'text/plain;
   URL.revokeObjectURL(url);
 }
 
+function mapCloudStatusToLabel(status: FirestoreActStatus): DocumentStatus {
+  if (status === 'final') return 'Finalisé';
+  if (status === 'review') return 'En révision';
+  return 'Brouillon';
+}
+
+function mapLabelToCloudStatus(status: DocumentStatus): FirestoreActStatus {
+  if (status === 'Finalisé' || status === 'Signé') return 'final';
+  if (status === 'En révision') return 'review';
+  return 'draft';
+}
+
 const STATUS_OPTIONS: DocumentStatus[] = ['Brouillon', 'En révision', 'Finalisé', 'Signé'];
 
 function StatusIndicator({ status }: { status: string }) {
@@ -100,38 +135,95 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
+  // Firebase Auth & JuriAct Cloud Workspace state
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [cloudActs, setCloudActs] = useState<FirestoreAct[]>([]);
+  const [cloudTemplates, setCloudTemplates] = useState<FirestoreTemplate[]>([]);
+  const [cloudClauses, setCloudClauses] = useState<FirestoreClause[]>([]);
+  const [dirtyCloudIds, setDirtyCloudIds] = useState<Record<string, boolean>>({});
+  const [savingActId, setSavingActId] = useState<string | null>(null);
+
   const [section, setSection] = useState<Section>('dashboard');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'Tous' | DocumentStatus>('Tous');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const [acts, setActs] = useState<LegalAct[]>(() => loadStored(STORAGE_KEYS.acts, INITIAL_ACTS));
+  // Local workspace fallback state
+  const [localActs, setLocalActs] = useState<LegalAct[]>(() => loadStored(STORAGE_KEYS.acts, INITIAL_ACTS));
   const [contracts, setContracts] = useState<LegalContract[]>(() =>
     loadStored(STORAGE_KEYS.contracts, INITIAL_CONTRACTS)
   );
   const [cases, setCases] = useState<CaseFile[]>(() => loadStored(STORAGE_KEYS.cases, INITIAL_CASES));
 
-  const [selectedActId, setSelectedActId] = useState<string>(acts[0]?.id ?? '');
+  const [selectedActId, setSelectedActId] = useState<string>('');
   const [selectedContractId, setSelectedContractId] = useState<string>(contracts[0]?.id ?? '');
   const [selectedCaseId, setSelectedCaseId] = useState<string>(cases[0]?.id ?? '');
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
 
   const fileImportRef = useRef<HTMLInputElement>(null);
 
+  const notify = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 2800);
+  };
+
+  // Subscribe to Firebase Auth state and load JuriAct Firestore workspace
+  const syncFromFirestore = async (user: User) => {
+    setIsSyncing(true);
+    setAuthError(null);
+    try {
+      await ensureUserProfile(user);
+      const data = await loadJuriActWorkspace(user.uid);
+      setCloudActs(data.acts);
+      setCloudTemplates(data.templates);
+      setCloudClauses(data.clauses);
+      if (data.acts.length > 0) {
+        setSelectedActId((prev) => (data.acts.some((a) => a.id === prev) ? prev : data.acts[0].id));
+      }
+      notify(
+        `${data.acts.length} acte(s) et ${data.templates.length} modèle(s) chargés depuis JuriAct.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAuthError(`Impossible de charger les données JuriAct : ${msg}`);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (user) {
+        await syncFromFirestore(user);
+      } else {
+        setCloudActs([]);
+        setCloudTemplates([]);
+        setCloudClauses([]);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Persist local fallback data
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.acts, JSON.stringify(acts));
+      localStorage.setItem(STORAGE_KEYS.acts, JSON.stringify(localActs));
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
-  }, [acts]);
+  }, [localActs]);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.contracts, JSON.stringify(contracts));
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
   }, [contracts]);
 
@@ -139,20 +231,86 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     try {
       localStorage.setItem(STORAGE_KEYS.cases, JSON.stringify(cases));
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
   }, [cases]);
 
-  const notify = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 2600);
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'kiyou888-bit.github.io';
+        setAuthError(
+          `Domaine non autorisé dans Firebase Auth (${host}). Ajoutez "${host}" dans Firebase Console > Authentication > Paramètres > Domaines autorisés.`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('La fenêtre de connexion Google a été bloquée par votre navigateur. Autorisez les popups pour ce site.');
+      } else if (code !== 'auth/popup-closed-by-user') {
+        setAuthError(err instanceof Error ? err.message : 'Échec de connexion Google.');
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setSelectedActId(localActs[0]?.id ?? '');
+    notify('Déconnecté de JuriAct.');
   };
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
+  // Unified Acts list: Cloud Acts when signed in (or merged view) + Local Acts when signed out
+  const displayedActs: Array<{
+    id: string;
+    source: 'cloud' | 'local';
+    reference: string;
+    title: string;
+    category: string;
+    client: string;
+    caseRef: string;
+    status: DocumentStatus;
+    isLockedFinal: boolean;
+    updatedAt: string;
+    content: string;
+    rawCloud?: FirestoreAct;
+  }> = useMemo(() => {
+    if (firebaseUser) {
+      return cloudActs.map((a) => ({
+        id: a.id,
+        source: 'cloud' as const,
+        reference: a.reference,
+        title: a.title,
+        category: a.category,
+        client: a.partySummary || a.templateTitle,
+        caseRef: a.templateTitle,
+        status: mapCloudStatusToLabel(a.status),
+        isLockedFinal: a.status === 'final',
+        updatedAt: a.updatedAt,
+        content: renderActText(a, cloudTemplates),
+        rawCloud: a,
+      }));
+    }
+    return localActs.map((a) => ({
+      id: a.id,
+      source: 'local' as const,
+      reference: a.reference,
+      title: a.title,
+      category: a.category,
+      client: a.client,
+      caseRef: a.caseRef,
+      status: a.status,
+      isLockedFinal: false,
+      updatedAt: a.updatedAt,
+      content: a.content,
+    }));
+  }, [firebaseUser, cloudActs, cloudTemplates, localActs]);
+
   const selectedAct = useMemo(
-    () => acts.find((a) => a.id === selectedActId) ?? acts[0] ?? null,
-    [acts, selectedActId]
+    () => displayedActs.find((a) => a.id === selectedActId) ?? displayedActs[0] ?? null,
+    [displayedActs, selectedActId]
   );
 
   const selectedContract = useMemo(
@@ -167,7 +325,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
   const filteredActs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return acts.filter((a) => {
+    return displayedActs.filter((a) => {
       const matchesStatus = statusFilter === 'Tous' || a.status === statusFilter;
       const matchesQuery =
         !q ||
@@ -177,7 +335,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
         a.content.toLowerCase().includes(q);
       return matchesStatus && matchesQuery;
     });
-  }, [acts, searchQuery, statusFilter]);
+  }, [displayedActs, searchQuery, statusFilter]);
 
   const filteredContracts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -205,42 +363,200 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     );
   }, [cases, searchQuery]);
 
-  const handleCreateAct = () => {
-    const num = String(acts.length + 1).padStart(3, '0');
+  // Combined clauses (JuriAct Cloud clauses + built-in OHADA/standard clauses)
+  const availableClauses = useMemo(() => {
+    const cloudMapped = cloudClauses.map((c) => ({
+      id: c.id,
+      title: c.title,
+      text: `\n\n${c.title.toUpperCase()}\n${c.body}`,
+      isCloud: true,
+    }));
+    const localMapped = DEFAULT_CLAUSES.map((c) => ({ ...c, isCloud: false }));
+    return [...cloudMapped, ...localMapped];
+  }, [cloudClauses]);
+
+  const handleCreateAct = async (fromTemplate?: FirestoreTemplate) => {
+    const num = String((firebaseUser ? cloudActs.length : localActs.length) + 1).padStart(3, '0');
+    if (firebaseUser) {
+      try {
+        const created = await createFirestoreAct(firebaseUser.uid, {
+          templateId: fromTemplate?.id || 'custom',
+          templateTitle: fromTemplate?.title || 'Acte personnalisé',
+          title: fromTemplate ? `${fromTemplate.title}` : 'Nouvel acte juridique',
+          reference: fromTemplate ? `${fromTemplate.referenceCode}-${num}` : `ACT-2026-${num}`,
+          category: fromTemplate?.category || 'Contrats & Autre',
+          partySummary: 'Parties à renseigner',
+          status: 'draft',
+          values: {},
+          enabledClauses: (fromTemplate?.optionalClauses || [])
+            .filter((c) => c.defaultEnabled)
+            .map((c) => c.key),
+          customContent: fromTemplate
+            ? fromTemplate.body
+            : `ACTE JURIDIQUE — RÉF. ACT-2026-${num}\n\nEntre les soussignés / À l'attention de :\n\nEXPOSÉ DES FAITS :\n\nDISPOSITIF :\n\nFait le ${formatDateFr(todayIso)}.`,
+          isCustomContent: !fromTemplate,
+        });
+        setCloudActs((prev) => [created, ...prev]);
+        setSelectedActId(created.id);
+        setSection('acts');
+        notify('Acte créé et enregistré sur JuriAct.');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Erreur lors de la création.');
+      }
+      return;
+    }
+
     const created: LegalAct = {
       id: `act-${Date.now()}`,
       reference: `ACT-2026-${num}`,
       title: 'Nouvel acte juridique',
-      category: 'Acte général',
+      category: 'Contrats & Autre',
       client: 'Client à renseigner',
       caseRef: cases[0]?.reference || 'DOS-2026-001',
       status: 'Brouillon',
       updatedAt: todayIso,
       content: `ACTE JURIDIQUE — RÉF. ACT-2026-${num}\n\nEntre les soussignés / À l'attention de :\n\nEXPOSÉ DES FAITS :\n\nDISPOSITIF :\n\nFait le ${formatDateFr(todayIso)}.`,
     };
-    setActs((prev) => [created, ...prev]);
+    setLocalActs((prev) => [created, ...prev]);
     setSelectedActId(created.id);
     setSection('acts');
-    notify('Nouvel acte créé et enregistré localement.');
+    notify('Nouvel acte enregistré localement.');
   };
 
-  const handleDuplicateAct = (act: LegalAct) => {
+  const handleEditActField = (
+    actId: string,
+    updates: Partial<{
+      title: string;
+      reference: string;
+      client: string;
+      category: string;
+      status: DocumentStatus;
+      content: string;
+      caseRef: string;
+    }>
+  ) => {
+    if (firebaseUser) {
+      setCloudActs((prev) =>
+        prev.map((a) => {
+          if (a.id !== actId || a.status === 'final') return a;
+          const next: FirestoreAct = {
+            ...a,
+            title: updates.title ?? a.title,
+            reference: updates.reference ?? a.reference,
+            partySummary: updates.client ?? a.partySummary,
+            category: updates.category ? normalizeCategory(updates.category) : a.category,
+            status: updates.status ? mapLabelToCloudStatus(updates.status) : a.status,
+            customContent: updates.content ?? a.customContent,
+            isCustomContent: updates.content !== undefined ? true : a.isCustomContent,
+            updatedAt: new Date().toISOString(),
+          };
+          return next;
+        })
+      );
+      setDirtyCloudIds((prev) => ({ ...prev, [actId]: true }));
+      return;
+    }
+
+    setLocalActs((prev) =>
+      prev.map((a) =>
+        a.id === actId
+          ? {
+              ...a,
+              ...updates,
+              updatedAt: todayIso,
+            }
+          : a
+      )
+    );
+  };
+
+  const handleSaveCloudAct = async (act: FirestoreAct) => {
+    if (!firebaseUser) return;
+    setSavingActId(act.id);
+    try {
+      await updateFirestoreAct(firebaseUser.uid, act.id, {
+        title: act.title,
+        reference: act.reference,
+        category: act.category,
+        partySummary: act.partySummary,
+        status: act.status,
+        values: act.values,
+        enabledClauses: act.enabledClauses,
+        customContent: act.customContent,
+        isCustomContent: act.isCustomContent,
+      });
+      setDirtyCloudIds((prev) => {
+        const copy = { ...prev };
+        delete copy[act.id];
+        return copy;
+      });
+      notify('Acte sauvegardé dans JuriAct.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.');
+    } finally {
+      setSavingActId(null);
+    }
+  };
+
+  const handleDuplicateAct = async (act: (typeof displayedActs)[number]) => {
+    if (firebaseUser && act.rawCloud) {
+      try {
+        const created = await createFirestoreAct(firebaseUser.uid, {
+          templateId: act.rawCloud.templateId,
+          templateTitle: act.rawCloud.templateTitle,
+          title: `${act.title} (Copie)`,
+          reference: `${act.reference}-COPIE`.slice(0, 60),
+          category: act.category,
+          partySummary: act.rawCloud.partySummary,
+          status: 'draft',
+          values: act.rawCloud.values,
+          enabledClauses: act.rawCloud.enabledClauses,
+          customContent: act.content,
+          isCustomContent: true,
+        });
+        setCloudActs((prev) => [created, ...prev]);
+        setSelectedActId(created.id);
+        notify('Acte dupliqué en brouillon sur JuriAct.');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Erreur lors de la duplication.');
+      }
+      return;
+    }
+
     const copy: LegalAct = {
-      ...act,
       id: `act-${Date.now()}`,
       reference: `${act.reference}-COPIE`,
       title: `${act.title} (Copie)`,
+      category: act.category,
+      client: act.client,
+      caseRef: act.caseRef,
       status: 'Brouillon',
       updatedAt: todayIso,
+      content: act.content,
     };
-    setActs((prev) => [copy, ...prev]);
+    setLocalActs((prev) => [copy, ...prev]);
     setSelectedActId(copy.id);
     notify('Acte dupliqué.');
   };
 
-  const handleDeleteAct = (id: string) => {
-    const remaining = acts.filter((a) => a.id !== id);
-    setActs(remaining);
+  const handleDeleteAct = async (id: string) => {
+    if (firebaseUser) {
+      try {
+        await deleteFirestoreAct(firebaseUser.uid, id);
+        const remaining = cloudActs.filter((a) => a.id !== id);
+        setCloudActs(remaining);
+        if (selectedActId === id) {
+          setSelectedActId(remaining[0]?.id ?? '');
+        }
+        notify('Acte supprimé de JuriAct.');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Erreur lors de la suppression.');
+      }
+      return;
+    }
+
+    const remaining = localActs.filter((a) => a.id !== id);
+    setLocalActs(remaining);
     if (selectedActId === id) {
       setSelectedActId(remaining[0]?.id ?? '');
     }
@@ -287,6 +603,21 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     notify('Clause insérée dans le contrat.');
   };
 
+  const handleSaveContractAsCloudClause = async () => {
+    if (!firebaseUser || !selectedContract) return;
+    try {
+      const created = await createFirestoreClause(firebaseUser.uid, {
+        title: selectedContract.title,
+        category: 'Contrats & Autre',
+        body: selectedContract.content,
+      });
+      setCloudClauses((prev) => [created, ...prev]);
+      notify('Contrat enregistré comme clause réutilisable sur JuriAct.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erreur d’enregistrement.');
+    }
+  };
+
   const handleCreateCase = () => {
     const num = String(cases.length + 1).padStart(3, '0');
     const created: CaseFile = {
@@ -298,7 +629,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       nextHearing: todayIso,
       status: 'Actif',
       notes: '',
-      checklist: [{ id: `chk-${Date.now()}`, label: 'Pièce d’identité / Extrait Kbis', done: false }],
+      checklist: [{ id: `chk-${Date.now()}`, label: 'Pièce d’identité / Extrait RCCM', done: false }],
       updatedAt: todayIso,
     };
     setCases((prev) => [created, ...prev]);
@@ -364,9 +695,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     const payload = {
       app: 'JurisActe Legal Suite',
       exportedAt: new Date().toISOString(),
-      acts,
+      acts: displayedActs,
       contracts,
       cases,
+      templates: cloudTemplates,
+      clauses: cloudClauses,
     };
     downloadTextFile(
       `jurisacte-sauvegarde-${todayIso}.json`,
@@ -383,10 +716,10 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        if (Array.isArray(parsed.acts)) setActs(parsed.acts);
+        if (Array.isArray(parsed.acts)) setLocalActs(parsed.acts);
         if (Array.isArray(parsed.contracts)) setContracts(parsed.contracts);
         if (Array.isArray(parsed.cases)) setCases(parsed.cases);
-        notify('Sauvegarde importée avec succès.');
+        notify('Sauvegarde importée dans l’espace local.');
       } catch {
         notify('Fichier JSON invalide.');
       }
@@ -411,21 +744,21 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     acts: 'Actes juridiques',
     contracts: 'Rédaction de contrats',
     cases: 'Dossiers clients',
-    settings: 'Sauvegarde & Application',
+    settings: 'Compte, Sauvegarde & App',
   };
 
   const navItems: Array<{ id: Section; label: string; icon: React.ReactNode; count?: number }> = [
     { id: 'dashboard', label: 'Tableau de bord', icon: <LayoutDashboard className="h-4 w-4" /> },
-    { id: 'acts', label: 'Actes juridiques', icon: <FileText className="h-4 w-4" />, count: acts.length },
+    { id: 'acts', label: 'Actes juridiques', icon: <FileText className="h-4 w-4" />, count: displayedActs.length },
     { id: 'contracts', label: 'Contrats', icon: <FileSignature className="h-4 w-4" />, count: contracts.length },
     { id: 'cases', label: 'Dossiers clients', icon: <FolderOpen className="h-4 w-4" />, count: cases.length },
-    { id: 'settings', label: 'Sauvegarde & App', icon: <Smartphone className="h-4 w-4" /> },
+    { id: 'settings', label: 'Compte & Sauvegarde', icon: <Smartphone className="h-4 w-4" /> },
   ];
 
   const primaryCreateAction = () => {
     if (section === 'contracts') return { label: 'Nouveau contrat', onClick: handleCreateContract };
     if (section === 'cases') return { label: 'Nouveau dossier', onClick: handleCreateCase };
-    return { label: 'Nouvel acte', onClick: handleCreateAct };
+    return { label: 'Nouvel acte', onClick: () => handleCreateAct() };
   };
 
   const primaryCta = primaryCreateAction();
@@ -507,6 +840,54 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
               );
             })}
           </nav>
+
+          {/* JuriAct Cloud Account Box */}
+          <div className="mx-3 mt-3 p-3 rounded-lg border border-slate-200 bg-[#f8fafc] space-y-2.5">
+            {firebaseUser ? (
+              <>
+                <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                  <Cloud className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                  <span className="truncate">{firebaseUser.displayName || firebaseUser.email}</span>
+                </div>
+                <div className="text-[11px] text-slate-500 truncate">{firebaseUser.email}</div>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => syncFromFirestore(firebaseUser)}
+                    disabled={isSyncing}
+                    className="flex-1 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 py-1.5 px-2 rounded-md text-[11px] font-medium flex items-center justify-center gap-1"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                    <span>Actualiser</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 py-1.5 px-2 rounded-md text-[11px]"
+                    title="Déconnexion"
+                  >
+                    <LogOut className="h-3 w-3" />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-xs font-semibold text-slate-900">Vos actes JuriAct</div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Connectez-vous pour recharger vos actes et modèles enregistrés sur Firebase.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={!authReady}
+                  className="w-full bg-[#1e3a8a] hover:bg-[#172e6e] text-white py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>Connexion Google</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {/* Bottom Workspace Actions */}
@@ -544,7 +925,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar Contract (Breadcrumb + Search + 1 Primary Action) */}
+        {/* Top Bar Contract */}
         <header className="no-print h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -600,7 +981,46 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
         </div>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+          {/* Auth Error Banner */}
+          {authError && (
+            <div className="no-print bg-red-50 border border-red-200 text-red-900 rounded-xl p-4 text-xs flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <div className="font-semibold">Connexion Firebase requise ou domaine à autoriser</div>
+                <p>{authError}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthError(null)}
+                className="text-red-700 hover:text-red-900 p-1"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Cloud Connect Callout when signed out */}
+          {authReady && !firebaseUser && section === 'dashboard' && (
+            <div className="no-print bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Retrouvez vos actes enregistrés sur votre compte JuriAct
+                </h2>
+                <p className="text-xs text-slate-600 mt-1">
+                  Cette PWA est connectée à votre base Firebase JuriAct. Connectez-vous avec votre compte Google pour afficher tous vos actes, modèles et clauses Cameroun & OHADA.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>Charger mes actes (Google)</span>
+              </button>
+            </div>
+          )}
+
           {/* SECTION 1: TABLEAU DE BORD */}
           {section === 'dashboard' && (
             <div className="space-y-8">
@@ -610,7 +1030,9 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     Espace de travail juridique
                   </h2>
                   <p className="text-sm text-slate-600 mt-1">
-                    Rédigez vos actes, structurez vos contrats et suivez vos dossiers clients même sans connexion internet.
+                    {firebaseUser
+                      ? 'Synchronisé avec votre base JuriAct (accès hors-ligne activé).'
+                      : 'Rédigez vos actes, structurez vos contrats et suivez vos dossiers clients même sans connexion.'}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -631,20 +1053,26 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                 </div>
               </div>
 
-              {/* KPI Strip (Flat single-elevation hairline borders, tabular numerals) */}
+              {/* KPI Strip */}
               <div className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
                 <div className="p-5">
-                  <div className="text-xs font-medium text-slate-500">Actes enregistrés</div>
-                  <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{acts.length}</div>
+                  <div className="text-xs font-medium text-slate-500">
+                    {firebaseUser ? 'Actes JuriAct (Cloud)' : 'Actes enregistrés'}
+                  </div>
+                  <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                    {displayedActs.length}
+                  </div>
                   <div className="text-xs text-slate-500 mt-1">
-                    {acts.filter((a) => a.status === 'Finalisé' || a.status === 'Signé').length} finalisés
+                    {displayedActs.filter((a) => a.status === 'Finalisé' || a.status === 'Signé').length} finalisés
                   </div>
                 </div>
                 <div className="p-5">
-                  <div className="text-xs font-medium text-slate-500">Contrats suivis</div>
-                  <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{contracts.length}</div>
+                  <div className="text-xs font-medium text-slate-500">Modèles & Clauses</div>
+                  <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                    {cloudTemplates.length + availableClauses.length}
+                  </div>
                   <div className="text-xs text-slate-500 mt-1">
-                    {contracts.filter((c) => c.status === 'Signé').length} signés
+                    {cloudTemplates.length} modèle(s) personnalisés
                   </div>
                 </div>
                 <div className="p-5">
@@ -655,17 +1083,45 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                   </div>
                 </div>
                 <div className="p-5">
-                  <div className="text-xs font-medium text-slate-500">Stockage local hors-ligne</div>
-                  <div className="text-2xl font-bold text-emerald-700 mt-1">Prêt</div>
-                  <div className="text-xs text-slate-500 mt-1">Enregistrement automatique</div>
+                  <div className="text-xs font-medium text-slate-500">Mode de stockage</div>
+                  <div className="text-2xl font-bold text-emerald-700 mt-1">
+                    {firebaseUser ? 'Sync Cloud' : 'Local'}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">Cache hors-ligne actif</div>
                 </div>
               </div>
 
-              {/* Recent Acts & Upcoming Hearings */}
+              {/* Templates from JuriAct when loaded */}
+              {cloudTemplates.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Vos modèles JuriAct ({cloudTemplates.length})
+                    </h3>
+                    <span className="text-xs text-slate-500">Cliquez pour rédiger un nouvel acte</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+                    {cloudTemplates.slice(0, 6).map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => handleCreateAct(tpl)}
+                        className="p-4 text-left hover:bg-slate-50 transition-colors space-y-1"
+                      >
+                        <div className="text-xs font-mono text-[#1e3a8a]">{tpl.referenceCode} · {tpl.category}</div>
+                        <div className="text-sm font-semibold text-slate-900 line-clamp-1">{tpl.title}</div>
+                        <div className="text-xs text-slate-500 line-clamp-2">{tpl.description}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Recent Acts & Case Deadlines */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
                   <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-slate-900">Actes & Contrats récents</h3>
+                    <h3 className="text-sm font-semibold text-slate-900">Actes récents</h3>
                     <button
                       type="button"
                       onClick={() => setSection('acts')}
@@ -675,52 +1131,37 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     </button>
                   </div>
                   <div className="divide-y divide-slate-200">
-                    {filteredActs.slice(0, 4).map((act) => (
-                      <button
-                        key={act.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedActId(act.id);
-                          setSection('acts');
-                        }}
-                        className="w-full text-left px-5 py-4 hover:bg-slate-50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-semibold text-slate-900 truncate">{act.title}</div>
-                          <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono tabular-nums">{act.reference}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{act.client}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">{formatDateFr(act.updatedAt)}</span>
+                    {filteredActs.length === 0 ? (
+                      <div className="p-8 text-center text-sm text-slate-500">
+                        {isSyncing ? 'Chargement de vos actes depuis Firebase...' : 'Aucun acte trouvé.'}
+                      </div>
+                    ) : (
+                      filteredActs.slice(0, 6).map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedActId(act.id);
+                            setSection('acts');
+                          }}
+                          className="w-full text-left px-5 py-4 hover:bg-slate-50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-slate-900 truncate">{act.title}</div>
+                            <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono tabular-nums">{act.reference}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{act.category}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{act.client}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">{formatDateFr(act.updatedAt)}</span>
+                            </div>
                           </div>
-                        </div>
-                        <StatusIndicator status={act.status} />
-                      </button>
-                    ))}
-                    {filteredContracts.slice(0, 2).map((ctr) => (
-                      <button
-                        key={ctr.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedContractId(ctr.id);
-                          setSection('contracts');
-                        }}
-                        className="w-full text-left px-5 py-4 hover:bg-slate-50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-semibold text-slate-900 truncate">{ctr.title}</div>
-                          <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono tabular-nums">{ctr.reference}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{ctr.parties}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">{ctr.amount}</span>
-                          </div>
-                        </div>
-                        <StatusIndicator status={ctr.status} />
-                      </button>
-                    ))}
+                          <StatusIndicator status={act.status} />
+                        </button>
+                      ))
+                    )}
                   </div>
                 </div>
 
@@ -798,10 +1239,12 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                 <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
                   {filteredActs.length === 0 ? (
                     <div className="p-6 text-center space-y-3">
-                      <p className="text-sm text-slate-500">Aucun acte ne correspond à ce filtre.</p>
+                      <p className="text-sm text-slate-500">
+                        {isSyncing ? 'Chargement des actes...' : 'Aucun acte ne correspond à ce filtre.'}
+                      </p>
                       <button
                         type="button"
-                        onClick={handleCreateAct}
+                        onClick={() => handleCreateAct()}
                         className="bg-[#1e3a8a] text-white px-4 py-2 rounded-lg text-xs font-medium"
                       >
                         Créer un acte
@@ -829,7 +1272,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                             {act.title}
                           </div>
                           <div className="text-xs text-slate-500 mt-1 truncate">
-                            {act.client} · {formatDateFr(act.updatedAt)}
+                            {act.category} · {act.client} · {formatDateFr(act.updatedAt)}
                           </div>
                         </button>
                       );
@@ -842,10 +1285,30 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                   {selectedAct ? (
                     <div className="space-y-5">
                       <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200">
-                        <div className="text-xs text-slate-500 font-mono tabular-nums">
-                          {selectedAct.reference} · Modifié le {formatDateFr(selectedAct.updatedAt)}
+                        <div className="text-xs text-slate-500 font-mono tabular-nums flex items-center gap-2">
+                          <span>{selectedAct.reference} · {formatDateFr(selectedAct.updatedAt)}</span>
+                          {selectedAct.isLockedFinal && (
+                            <span className="inline-flex items-center gap-1 text-emerald-700 font-sans font-medium">
+                              <Lock className="h-3.5 w-3.5" /> Verrouillé (final)
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
+                          {selectedAct.source === 'cloud' && selectedAct.rawCloud && !selectedAct.isLockedFinal && (
+                            <button
+                              type="button"
+                              onClick={() => handleSaveCloudAct(selectedAct.rawCloud!)}
+                              disabled={savingActId === selectedAct.id}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                                dirtyCloudIds[selectedAct.id]
+                                  ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                                  : 'border border-slate-200 hover:bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              <Save className="h-3.5 w-3.5" />
+                              <span>{savingActId === selectedAct.id ? 'Sauvegarde...' : 'Enregistrer'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleCopyText(selectedAct.content, selectedAct.id)}
@@ -870,7 +1333,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                             onClick={() =>
                               downloadTextFile(
                                 `${selectedAct.reference.toLowerCase()}.txt`,
-                                `${selectedAct.title}\nClient : ${selectedAct.client}\nDossier : ${selectedAct.caseRef}\nStatut : ${selectedAct.status}\n\n${selectedAct.content}`
+                                `${selectedAct.title}\nParties : ${selectedAct.client}\nCatégorie : ${selectedAct.category}\nStatut : ${selectedAct.status}\n\n${selectedAct.content}`
                               )
                             }
                             className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
@@ -904,78 +1367,55 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                           </label>
                           <input
                             type="text"
+                            disabled={selectedAct.isLockedFinal}
                             value={selectedAct.title}
-                            onChange={(e) =>
-                              setActs((prev) =>
-                                prev.map((a) =>
-                                  a.id === selectedAct.id
-                                    ? { ...a, title: e.target.value, updatedAt: todayIso }
-                                    : a
-                                )
-                              )
-                            }
-                            className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                            onChange={(e) => handleEditActField(selectedAct.id, { title: e.target.value })}
+                            className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg px-3.5 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
                           />
                         </div>
                         <div>
                           <label className="no-print block text-xs font-medium text-slate-600 mb-1">
-                            Client / Bénéficiaire
+                            Client / Parties
                           </label>
                           <input
                             type="text"
+                            disabled={selectedAct.isLockedFinal}
                             value={selectedAct.client}
-                            onChange={(e) =>
-                              setActs((prev) =>
-                                prev.map((a) =>
-                                  a.id === selectedAct.id
-                                    ? { ...a, client: e.target.value, updatedAt: todayIso }
-                                    : a
-                                )
-                              )
-                            }
-                            className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                            onChange={(e) => handleEditActField(selectedAct.id, { client: e.target.value })}
+                            className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
                           />
                         </div>
                         <div className="grid grid-cols-2 gap-3">
                           <div>
                             <label className="no-print block text-xs font-medium text-slate-600 mb-1">
-                              Dossier lié
+                              Catégorie
                             </label>
-                            <input
-                              type="text"
-                              value={selectedAct.caseRef}
-                              onChange={(e) =>
-                                setActs((prev) =>
-                                  prev.map((a) =>
-                                    a.id === selectedAct.id
-                                      ? { ...a, caseRef: e.target.value, updatedAt: todayIso }
-                                      : a
-                                  )
-                                )
-                              }
-                              className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
-                            />
+                            <select
+                              disabled={selectedAct.isLockedFinal}
+                              value={normalizeCategory(selectedAct.category)}
+                              onChange={(e) => handleEditActField(selectedAct.id, { category: e.target.value })}
+                              className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                            >
+                              {JURIACT_CATEGORIES.map((cat) => (
+                                <option key={cat} value={cat}>
+                                  {cat}
+                                </option>
+                              ))}
+                            </select>
                           </div>
                           <div>
                             <label className="no-print block text-xs font-medium text-slate-600 mb-1">
                               Statut
                             </label>
                             <select
+                              disabled={selectedAct.isLockedFinal}
                               value={selectedAct.status}
                               onChange={(e) =>
-                                setActs((prev) =>
-                                  prev.map((a) =>
-                                    a.id === selectedAct.id
-                                      ? {
-                                          ...a,
-                                          status: e.target.value as DocumentStatus,
-                                          updatedAt: todayIso,
-                                        }
-                                      : a
-                                  )
-                                )
+                                handleEditActField(selectedAct.id, {
+                                  status: e.target.value as DocumentStatus,
+                                })
                               }
-                              className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                              className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
                             >
                               {STATUS_OPTIONS.map((st) => (
                                 <option key={st} value={st}>
@@ -992,18 +1432,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                           Corps de l’acte
                         </label>
                         <textarea
-                          rows={14}
+                          rows={15}
+                          disabled={selectedAct.isLockedFinal}
                           value={selectedAct.content}
-                          onChange={(e) =>
-                            setActs((prev) =>
-                              prev.map((a) =>
-                                a.id === selectedAct.id
-                                  ? { ...a, content: e.target.value, updatedAt: todayIso }
-                                  : a
-                              )
-                            )
-                          }
-                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg p-4 text-sm leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                          onChange={(e) => handleEditActField(selectedAct.id, { content: e.target.value })}
+                          className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg p-4 text-sm leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
                         />
                       </div>
                     </div>
@@ -1020,7 +1453,6 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
           {/* SECTION 3: CONTRATS */}
           {section === 'contracts' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Contracts List */}
               <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
                 {filteredContracts.length === 0 ? (
                   <div className="p-6 text-center space-y-3">
@@ -1063,7 +1495,6 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                 )}
               </div>
 
-              {/* Contract Editor & Clause Inserter */}
               <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 print-only-area">
                 {selectedContract ? (
                   <div className="space-y-5">
@@ -1072,6 +1503,15 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                         {selectedContract.reference} · {formatDateFr(selectedContract.updatedAt)}
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
+                        {firebaseUser && (
+                          <button
+                            type="button"
+                            onClick={handleSaveContractAsCloudClause}
+                            className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap"
+                          >
+                            Enregistrer en clause JuriAct
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -1195,10 +1635,10 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     {/* One-click Clause Inserter */}
                     <div className="no-print pt-1">
                       <div className="text-xs font-medium text-slate-600 mb-2">
-                        Insérer une clause type :
+                        Insérer une clause type ({availableClauses.length}) :
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        {DEFAULT_CLAUSES.map((clause) => (
+                        {availableClauses.map((clause) => (
                           <button
                             key={clause.id}
                             type="button"
@@ -1488,7 +1928,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
             </div>
           )}
 
-          {/* SECTION 5: SAUVEGARDE & INSTALLATION */}
+          {/* SECTION 5: COMPTE, SAUVEGARDE & INSTALLATION */}
           {section === 'settings' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
               {/* Install & QR */}
@@ -1545,23 +1985,43 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                 </div>
               </div>
 
-              {/* Backup & Restore */}
+              {/* Cloud Sync + Backup & Restore */}
               <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                 <div>
-                  <h2 className="text-base font-bold text-slate-900">Sauvegarde et transfert des données</h2>
+                  <h2 className="text-base font-bold text-slate-900">Synchronisation JuriAct & Sauvegarde</h2>
                   <p className="text-xs text-slate-600 mt-1">
-                    Vos actes, contrats et dossiers sont conservés localement sur cet appareil. Exportez un fichier de sauvegarde pour les transférer ailleurs.
+                    Connectez votre compte Google pour synchroniser avec votre base Firebase JuriAct, ou exportez une sauvegarde JSON locale.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap gap-3">
+                  {firebaseUser ? (
+                    <button
+                      type="button"
+                      onClick={() => syncFromFirestore(firebaseUser)}
+                      className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2"
+                    >
+                      <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                      <span>Resynchroniser JuriAct</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2"
+                    >
+                      <LogIn className="h-4 w-4" />
+                      <span>Connexion Google (JuriAct)</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={handleExportBackup}
-                    className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2"
+                    className="border border-slate-200 hover:bg-slate-50 text-slate-800 px-4 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2"
                   >
                     <Download className="h-4 w-4" />
-                    <span>Exporter une sauvegarde (.json)</span>
+                    <span>Exporter JSON</span>
                   </button>
 
                   <input
@@ -1577,13 +2037,13 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     className="border border-slate-200 hover:bg-slate-50 text-slate-800 px-4 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2"
                   >
                     <Upload className="h-4 w-4" />
-                    <span>Importer une sauvegarde</span>
+                    <span>Importer JSON</span>
                   </button>
                 </div>
 
                 <div className="pt-4 border-t border-slate-200 flex items-center justify-between gap-4">
                   <div className="text-xs text-slate-500">
-                    Vous souhaitez personnaliser le manifeste ou générer un autre pack PWA ?
+                    Accéder au générateur de manifeste / QR Code / Pack ZIP
                   </div>
                   <button
                     type="button"
@@ -1603,7 +2063,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       {!isOnline && (
         <div className="no-print fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
           <WifiOff className="h-4 w-4 shrink-0" />
-          <span>Mode hors-ligne actif — données enregistrées localement</span>
+          <span>Mode hors-ligne actif — cache local actif</span>
         </div>
       )}
 
