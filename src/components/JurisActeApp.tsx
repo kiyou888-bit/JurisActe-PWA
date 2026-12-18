@@ -28,7 +28,9 @@ import {
   LogOut,
   RefreshCw,
   Save,
-  Lock
+  Lock,
+  Eye,
+  ExternalLink
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -58,6 +60,11 @@ import {
   renderActText,
   updateFirestoreAct
 } from '../services/juriactFirestore';
+import {
+  extractMarkdownActsFromFiles,
+  MarkdownActPreview,
+  parsedActToLocalAct
+} from '../utils/markdownActs';
 
 type Section = 'dashboard' | 'acts' | 'contracts' | 'cases' | 'settings';
 
@@ -163,8 +170,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [selectedContractId, setSelectedContractId] = useState<string>(contracts[0]?.id ?? '');
   const [selectedCaseId, setSelectedCaseId] = useState<string>(cases[0]?.id ?? '');
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
+  const [actViewMode, setActViewMode] = useState<'edit' | 'preview'>('edit');
+  const [isImportingMd, setIsImportingMd] = useState(false);
 
   const fileImportRef = useRef<HTMLInputElement>(null);
+  const mdImportRef = useRef<HTMLInputElement>(null);
 
   const notify = (msg: string) => {
     setToastMsg(msg);
@@ -728,6 +738,102 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     e.target.value = '';
   };
 
+  const customLocalActs = useMemo(
+    () => localActs.filter((a) => a.id.startsWith('md-') || a.id.startsWith('act-')),
+    [localActs]
+  );
+
+  const handleImportMarkdownFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    setIsImportingMd(true);
+    try {
+      const { parsed, skippedFiles } = await extractMarkdownActsFromFiles(files);
+      if (parsed.length === 0) {
+        notify(
+          skippedFiles > 0
+            ? 'Aucun fichier .md ou .txt exploitable trouvé.'
+            : 'Aucun acte Markdown détecté dans la sélection.'
+        );
+        return;
+      }
+
+      if (firebaseUser) {
+        const createdList: FirestoreAct[] = [];
+        for (let i = 0; i < parsed.length; i++) {
+          const item = parsed[i];
+          const created = await createFirestoreAct(firebaseUser.uid, {
+            id: `md_${Date.now()}_${i}`,
+            templateId: 'markdown-import',
+            templateTitle: item.sourceFile,
+            title: item.title,
+            reference: item.reference,
+            category: item.category,
+            partySummary: item.client,
+            status: 'draft',
+            values: {},
+            enabledClauses: [],
+            customContent: item.content,
+            isCustomContent: true,
+          });
+          createdList.push(created);
+        }
+        setCloudActs((prev) => [...createdList, ...prev]);
+        setSelectedActId(createdList[0].id);
+        setSection('acts');
+        setActViewMode('preview');
+        notify(`${createdList.length} acte(s) .md importé(s) et synchronisé(s) sur JuriAct.`);
+      } else {
+        const mapped = parsed.map((item, idx) => parsedActToLocalAct(item, idx, todayIso));
+        setLocalActs((prev) => [...mapped, ...prev]);
+        setSelectedActId(mapped[0].id);
+        setSection('acts');
+        setActViewMode('preview');
+        notify(`${mapped.length} acte(s) .md chargé(s) dans votre espace hors-ligne.`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erreur lors de l’import Markdown.');
+    } finally {
+      setIsImportingMd(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSyncLocalActsToCloud = async () => {
+    if (!firebaseUser || customLocalActs.length === 0) return;
+    setIsSyncing(true);
+    try {
+      const uploaded: FirestoreAct[] = [];
+      for (let i = 0; i < customLocalActs.length; i++) {
+        const act = customLocalActs[i];
+        const created = await createFirestoreAct(firebaseUser.uid, {
+          id: `sync_${Date.now()}_${i}`,
+          templateId: 'local-sync',
+          templateTitle: act.caseRef || 'Import local',
+          title: act.title,
+          reference: act.reference,
+          category: act.category,
+          partySummary: act.client,
+          status: mapLabelToCloudStatus(act.status),
+          values: {},
+          enabledClauses: [],
+          customContent: act.content,
+          isCustomContent: true,
+        });
+        uploaded.push(created);
+      }
+      setCloudActs((prev) => [...uploaded, ...prev]);
+      setLocalActs((prev) => prev.filter((a) => !customLocalActs.some((c) => c.id === a.id)));
+      if (uploaded[0]) setSelectedActId(uploaded[0].id);
+      notify(`${uploaded.length} acte(s) locaux transféré(s) vers JuriAct.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erreur lors du transfert vers JuriAct.');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   const handleCopyText = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
@@ -980,19 +1086,62 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
           </div>
         </div>
 
+        {/* Shared Multi-file .md / .zip Input */}
+        <input
+          ref={mdImportRef}
+          type="file"
+          multiple
+          accept=".md,.markdown,.txt,.zip"
+          className="hidden"
+          onChange={handleImportMarkdownFiles}
+        />
+
         {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
           {/* Auth Error Banner */}
           {authError && (
             <div className="no-print bg-red-50 border border-red-200 text-red-900 rounded-xl p-4 text-xs flex items-start justify-between gap-4">
-              <div className="space-y-1">
+              <div className="space-y-2.5">
                 <div className="font-semibold">Connexion Firebase requise ou domaine à autoriser</div>
-                <p>{authError}</p>
+                <p className="leading-relaxed">{authError}</p>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {typeof window !== 'undefined' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(window.location.hostname);
+                        notify('Nom de domaine copié dans le presse-papier.');
+                      }}
+                      className="bg-white border border-red-200 hover:bg-red-100 text-red-900 px-3 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copier le domaine ({window.location.hostname})</span>
+                    </button>
+                  )}
+                  <a
+                    href="https://console.firebase.google.com/project/restful-tracker-wv85f/authentication/settings"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="bg-red-900 hover:bg-red-950 text-white px-3 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>Ouvrir Firebase Console</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => mdImportRef.current?.click()}
+                    disabled={isImportingMd}
+                    className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 px-3 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Charger mes fichiers .md hors-ligne</span>
+                  </button>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setAuthError(null)}
-                className="text-red-700 hover:text-red-900 p-1"
+                className="text-red-700 hover:text-red-900 p-1 shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1001,23 +1150,34 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
           {/* Cloud Connect Callout when signed out */}
           {authReady && !firebaseUser && section === 'dashboard' && (
-            <div className="no-print bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="no-print bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">
-                  Retrouvez vos actes enregistrés sur votre compte JuriAct
+                  Retrouvez vos actes JuriAct ou importez vos fichiers Markdown (.md)
                 </h2>
-                <p className="text-xs text-slate-600 mt-1">
-                  Cette PWA est connectée à votre base Firebase JuriAct. Connectez-vous avec votre compte Google pour afficher tous vos actes, modèles et clauses Cameroun & OHADA.
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Connectez votre compte Google JuriAct pour synchroniser le cloud, ou chargez directement en lot vos actes <span className="font-mono">.md</span> / <span className="font-mono">.zip</span> depuis votre appareil (mode hors-ligne immédiat).
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
-                className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0"
-              >
-                <LogIn className="h-4 w-4" />
-                <span>Charger mes actes (Google)</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => mdImportRef.current?.click()}
+                  disabled={isImportingMd}
+                  className="border border-slate-200 bg-[#f8fafc] hover:bg-slate-100 text-slate-800 px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0"
+                >
+                  <Upload className="h-4 w-4 text-[#1e3a8a]" />
+                  <span>{isImportingMd ? 'Import en cours...' : 'Importer .md / .zip'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0"
+                >
+                  <LogIn className="h-4 w-4" />
+                  <span>Charger mes actes (Google)</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -1214,7 +1374,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
           {/* SECTION 2: ACTES JURIDIQUES */}
           {section === 'acts' && (
             <div className="space-y-4">
-              {/* Filter Bar */}
+              {/* Filter Bar + Bulk Markdown Import */}
               <div className="no-print flex flex-wrap items-center justify-between gap-3">
                 <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg overflow-x-auto max-w-full">
                   {(['Tous', ...STATUS_OPTIONS] as const).map((st) => (
@@ -1232,6 +1392,29 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     </button>
                   ))}
                 </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {firebaseUser && customLocalActs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSyncLocalActsToCloud}
+                      disabled={isSyncing}
+                      className="bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Cloud className="h-3.5 w-3.5" />
+                      <span>Envoyer {customLocalActs.length} local(aux) vers JuriAct</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => mdImportRef.current?.click()}
+                    disabled={isImportingMd}
+                    className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[#1e3a8a]" />
+                    <span>{isImportingMd ? 'Importation...' : 'Importer .md / .zip'}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1242,13 +1425,22 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       <p className="text-sm text-slate-500">
                         {isSyncing ? 'Chargement des actes...' : 'Aucun acte ne correspond à ce filtre.'}
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => handleCreateAct()}
-                        className="bg-[#1e3a8a] text-white px-4 py-2 rounded-lg text-xs font-medium"
-                      >
-                        Créer un acte
-                      </button>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => mdImportRef.current?.click()}
+                          className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg text-xs font-medium"
+                        >
+                          Importer .md / .zip
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCreateAct()}
+                          className="bg-[#1e3a8a] text-white px-4 py-2 rounded-lg text-xs font-medium"
+                        >
+                          Créer un acte
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     filteredActs.map((act) => {
@@ -1294,6 +1486,32 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
+                          <div className="inline-flex items-center border border-slate-200 rounded-lg p-0.5 bg-[#f8fafc]">
+                            <button
+                              type="button"
+                              onClick={() => setActViewMode('edit')}
+                              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 whitespace-nowrap ${
+                                actViewMode === 'edit'
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              <span>Éditer</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActViewMode('preview')}
+                              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 whitespace-nowrap ${
+                                actViewMode === 'preview'
+                                  ? 'bg-white text-[#1e3a8a] shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              <span>Aperçu</span>
+                            </button>
+                          </div>
                           {selectedAct.source === 'cloud' && selectedAct.rawCloud && !selectedAct.isLockedFinal && (
                             <button
                               type="button"
@@ -1332,14 +1550,15 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                             type="button"
                             onClick={() =>
                               downloadTextFile(
-                                `${selectedAct.reference.toLowerCase()}.txt`,
-                                `${selectedAct.title}\nParties : ${selectedAct.client}\nCatégorie : ${selectedAct.category}\nStatut : ${selectedAct.status}\n\n${selectedAct.content}`
+                                `${selectedAct.reference.toLowerCase()}.md`,
+                                `---\ntitle: "${selectedAct.title.replace(/"/g, '\\"')}"\nreference: "${selectedAct.reference}"\ncategory: "${selectedAct.category}"\nclient: "${selectedAct.client.replace(/"/g, '\\"')}"\n---\n\n${selectedAct.content}`,
+                                'text/markdown;charset=utf-8'
                               )
                             }
                             className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
                           >
                             <Download className="h-3.5 w-3.5" />
-                            <span>Exporter</span>
+                            <span>Exporter .md</span>
                           </button>
                           <button
                             type="button"
@@ -1429,15 +1648,21 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
                       <div>
                         <label className="no-print block text-xs font-medium text-slate-600 mb-1">
-                          Corps de l’acte
+                          {actViewMode === 'preview' ? 'Aperçu mis en forme (Markdown)' : 'Corps de l’acte (Markdown pris en charge)'}
                         </label>
-                        <textarea
-                          rows={15}
-                          disabled={selectedAct.isLockedFinal}
-                          value={selectedAct.content}
-                          onChange={(e) => handleEditActField(selectedAct.id, { content: e.target.value })}
-                          className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg p-4 text-sm leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
-                        />
+                        {actViewMode === 'preview' ? (
+                          <div className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg p-5 min-h-[340px] print:bg-white print:border-0 print:p-0">
+                            <MarkdownActPreview content={selectedAct.content} />
+                          </div>
+                        ) : (
+                          <textarea
+                            rows={15}
+                            disabled={selectedAct.isLockedFinal}
+                            value={selectedAct.content}
+                            onChange={(e) => handleEditActField(selectedAct.id, { content: e.target.value })}
+                            className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg p-4 text-sm font-mono leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                          />
+                        )}
                       </div>
                     </div>
                   ) : (
@@ -2012,6 +2237,28 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     >
                       <LogIn className="h-4 w-4" />
                       <span>Connexion Google (JuriAct)</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => mdImportRef.current?.click()}
+                    disabled={isImportingMd}
+                    className="border border-slate-200 hover:bg-slate-50 text-slate-800 px-4 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2"
+                  >
+                    <Upload className="h-4 w-4 text-[#1e3a8a]" />
+                    <span>{isImportingMd ? 'Importation...' : 'Importer .md / .zip'}</span>
+                  </button>
+
+                  {firebaseUser && customLocalActs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSyncLocalActsToCloud}
+                      disabled={isSyncing}
+                      className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2"
+                    >
+                      <Cloud className="h-4 w-4" />
+                      <span>Envoyer {customLocalActs.length} acte(s) locaux vers JuriAct</span>
                     </button>
                   )}
 
