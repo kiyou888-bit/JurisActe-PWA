@@ -1,0 +1,1645 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Scale,
+  FileText,
+  FileSignature,
+  FolderOpen,
+  LayoutDashboard,
+  Search,
+  Plus,
+  Printer,
+  Download,
+  Trash2,
+  Copy,
+  Check,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  WifiOff,
+  Smartphone,
+  Upload,
+  SlidersHorizontal,
+  Menu,
+  X,
+  PlusCircle
+} from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  CaseFile,
+  DEFAULT_CLAUSES,
+  DocumentStatus,
+  INITIAL_ACTS,
+  INITIAL_CASES,
+  INITIAL_CONTRACTS,
+  LegalAct,
+  LegalContract
+} from '../data/legalDefaults';
+import { useOnlineStatus, usePWAInstall } from '../hooks/usePWA';
+
+type Section = 'dashboard' | 'acts' | 'contracts' | 'cases' | 'settings';
+
+const STORAGE_KEYS = {
+  acts: 'jurisacte_acts_v1',
+  contracts: 'jurisacte_contracts_v1',
+  cases: 'jurisacte_cases_v1',
+};
+
+function loadStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function formatDateFr(iso: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+const STATUS_OPTIONS: DocumentStatus[] = ['Brouillon', 'En révision', 'Finalisé', 'Signé'];
+
+function StatusIndicator({ status }: { status: string }) {
+  const isDone = status === 'Signé' || status === 'Finalisé' || status === 'Clôturé';
+  const isWarn = status === 'En révision' || status === 'En attente';
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${
+        isDone ? 'text-emerald-700' : isWarn ? 'text-amber-700' : 'text-slate-600'
+      }`}
+    >
+      {isDone ? (
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+      ) : isWarn ? (
+        <Clock className="h-3.5 w-3.5 shrink-0" />
+      ) : (
+        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+      )}
+      <span>{status}</span>
+    </span>
+  );
+}
+
+export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => void }) {
+  const isOnline = useOnlineStatus();
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const [section, setSection] = useState<Section>('dashboard');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'Tous' | DocumentStatus>('Tous');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const [acts, setActs] = useState<LegalAct[]>(() => loadStored(STORAGE_KEYS.acts, INITIAL_ACTS));
+  const [contracts, setContracts] = useState<LegalContract[]>(() =>
+    loadStored(STORAGE_KEYS.contracts, INITIAL_CONTRACTS)
+  );
+  const [cases, setCases] = useState<CaseFile[]>(() => loadStored(STORAGE_KEYS.cases, INITIAL_CASES));
+
+  const [selectedActId, setSelectedActId] = useState<string>(acts[0]?.id ?? '');
+  const [selectedContractId, setSelectedContractId] = useState<string>(contracts[0]?.id ?? '');
+  const [selectedCaseId, setSelectedCaseId] = useState<string>(cases[0]?.id ?? '');
+  const [newChecklistLabel, setNewChecklistLabel] = useState('');
+
+  const fileImportRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.acts, JSON.stringify(acts));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [acts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.contracts, JSON.stringify(contracts));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [contracts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.cases, JSON.stringify(cases));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [cases]);
+
+  const notify = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 2600);
+  };
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  const selectedAct = useMemo(
+    () => acts.find((a) => a.id === selectedActId) ?? acts[0] ?? null,
+    [acts, selectedActId]
+  );
+
+  const selectedContract = useMemo(
+    () => contracts.find((c) => c.id === selectedContractId) ?? contracts[0] ?? null,
+    [contracts, selectedContractId]
+  );
+
+  const selectedCase = useMemo(
+    () => cases.find((c) => c.id === selectedCaseId) ?? cases[0] ?? null,
+    [cases, selectedCaseId]
+  );
+
+  const filteredActs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return acts.filter((a) => {
+      const matchesStatus = statusFilter === 'Tous' || a.status === statusFilter;
+      const matchesQuery =
+        !q ||
+        a.title.toLowerCase().includes(q) ||
+        a.reference.toLowerCase().includes(q) ||
+        a.client.toLowerCase().includes(q) ||
+        a.content.toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [acts, searchQuery, statusFilter]);
+
+  const filteredContracts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return contracts.filter((c) => {
+      const matchesStatus = statusFilter === 'Tous' || c.status === statusFilter;
+      const matchesQuery =
+        !q ||
+        c.title.toLowerCase().includes(q) ||
+        c.reference.toLowerCase().includes(q) ||
+        c.parties.toLowerCase().includes(q) ||
+        c.content.toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [contracts, searchQuery, statusFilter]);
+
+  const filteredCases = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return cases.filter(
+      (c) =>
+        !q ||
+        c.title.toLowerCase().includes(q) ||
+        c.reference.toLowerCase().includes(q) ||
+        c.client.toLowerCase().includes(q) ||
+        c.jurisdiction.toLowerCase().includes(q)
+    );
+  }, [cases, searchQuery]);
+
+  const handleCreateAct = () => {
+    const num = String(acts.length + 1).padStart(3, '0');
+    const created: LegalAct = {
+      id: `act-${Date.now()}`,
+      reference: `ACT-2026-${num}`,
+      title: 'Nouvel acte juridique',
+      category: 'Acte général',
+      client: 'Client à renseigner',
+      caseRef: cases[0]?.reference || 'DOS-2026-001',
+      status: 'Brouillon',
+      updatedAt: todayIso,
+      content: `ACTE JURIDIQUE — RÉF. ACT-2026-${num}\n\nEntre les soussignés / À l'attention de :\n\nEXPOSÉ DES FAITS :\n\nDISPOSITIF :\n\nFait le ${formatDateFr(todayIso)}.`,
+    };
+    setActs((prev) => [created, ...prev]);
+    setSelectedActId(created.id);
+    setSection('acts');
+    notify('Nouvel acte créé et enregistré localement.');
+  };
+
+  const handleDuplicateAct = (act: LegalAct) => {
+    const copy: LegalAct = {
+      ...act,
+      id: `act-${Date.now()}`,
+      reference: `${act.reference}-COPIE`,
+      title: `${act.title} (Copie)`,
+      status: 'Brouillon',
+      updatedAt: todayIso,
+    };
+    setActs((prev) => [copy, ...prev]);
+    setSelectedActId(copy.id);
+    notify('Acte dupliqué.');
+  };
+
+  const handleDeleteAct = (id: string) => {
+    const remaining = acts.filter((a) => a.id !== id);
+    setActs(remaining);
+    if (selectedActId === id) {
+      setSelectedActId(remaining[0]?.id ?? '');
+    }
+    notify('Acte supprimé.');
+  };
+
+  const handleCreateContract = () => {
+    const num = String(contracts.length + 1).padStart(3, '0');
+    const created: LegalContract = {
+      id: `ctr-${Date.now()}`,
+      reference: `CTR-2026-${num}`,
+      title: 'Nouveau projet de contrat',
+      parties: 'Partie A · Partie B',
+      amount: 'À définir',
+      duration: '12 mois',
+      status: 'Brouillon',
+      updatedAt: todayIso,
+      content: `CONTRAT — RÉF. CTR-2026-${num}\n\nENTRE LES SOUSSIGNÉS :\n\nARTICLE 1 — OBJET DU CONTRAT\n\nARTICLE 2 — OBLIGATIONS DES PARTIES\n`,
+    };
+    setContracts((prev) => [created, ...prev]);
+    setSelectedContractId(created.id);
+    setSection('contracts');
+    notify('Nouveau contrat créé.');
+  };
+
+  const handleDeleteContract = (id: string) => {
+    const remaining = contracts.filter((c) => c.id !== id);
+    setContracts(remaining);
+    if (selectedContractId === id) {
+      setSelectedContractId(remaining[0]?.id ?? '');
+    }
+    notify('Contrat supprimé.');
+  };
+
+  const handleInsertClause = (clauseText: string) => {
+    if (!selectedContract) return;
+    setContracts((prev) =>
+      prev.map((c) =>
+        c.id === selectedContract.id
+          ? { ...c, content: `${c.content}${clauseText}`, updatedAt: todayIso }
+          : c
+      )
+    );
+    notify('Clause insérée dans le contrat.');
+  };
+
+  const handleCreateCase = () => {
+    const num = String(cases.length + 1).padStart(3, '0');
+    const created: CaseFile = {
+      id: `case-${Date.now()}`,
+      reference: `DOS-2026-${num}`,
+      title: 'Nouveau dossier client',
+      client: 'Nom du client',
+      jurisdiction: 'À préciser',
+      nextHearing: todayIso,
+      status: 'Actif',
+      notes: '',
+      checklist: [{ id: `chk-${Date.now()}`, label: 'Pièce d’identité / Extrait Kbis', done: false }],
+      updatedAt: todayIso,
+    };
+    setCases((prev) => [created, ...prev]);
+    setSelectedCaseId(created.id);
+    setSection('cases');
+    notify('Nouveau dossier créé.');
+  };
+
+  const handleToggleChecklist = (caseId: string, itemId: string) => {
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId
+          ? {
+              ...c,
+              updatedAt: todayIso,
+              checklist: c.checklist.map((item) =>
+                item.id === itemId ? { ...item, done: !item.done } : item
+              ),
+            }
+          : c
+      )
+    );
+  };
+
+  const handleAddChecklistItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCase || !newChecklistLabel.trim()) return;
+    const label = newChecklistLabel.trim();
+    setNewChecklistLabel('');
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === selectedCase.id
+          ? {
+              ...c,
+              updatedAt: todayIso,
+              checklist: [...c.checklist, { id: `chk-${Date.now()}`, label, done: false }],
+            }
+          : c
+      )
+    );
+  };
+
+  const handleDeleteChecklistItem = (caseId: string, itemId: string) => {
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId
+          ? { ...c, checklist: c.checklist.filter((item) => item.id !== itemId) }
+          : c
+      )
+    );
+  };
+
+  const handleDeleteCase = (id: string) => {
+    const remaining = cases.filter((c) => c.id !== id);
+    setCases(remaining);
+    if (selectedCaseId === id) {
+      setSelectedCaseId(remaining[0]?.id ?? '');
+    }
+    notify('Dossier supprimé.');
+  };
+
+  const handleExportBackup = () => {
+    const payload = {
+      app: 'JurisActe Legal Suite',
+      exportedAt: new Date().toISOString(),
+      acts,
+      contracts,
+      cases,
+    };
+    downloadTextFile(
+      `jurisacte-sauvegarde-${todayIso}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8'
+    );
+    notify('Sauvegarde JSON téléchargée.');
+  };
+
+  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (Array.isArray(parsed.acts)) setActs(parsed.acts);
+        if (Array.isArray(parsed.contracts)) setContracts(parsed.contracts);
+        if (Array.isArray(parsed.cases)) setCases(parsed.cases);
+        notify('Sauvegarde importée avec succès.');
+      } catch {
+        notify('Fichier JSON invalide.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleCopyText = (text: string, id: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1800);
+  };
+
+  const liveUrl =
+    typeof window !== 'undefined' && window.location.origin.includes('github.io')
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://kiyou888-bit.github.io/JurisActe-PWA/';
+
+  const sectionLabels: Record<Section, string> = {
+    dashboard: 'Tableau de bord',
+    acts: 'Actes juridiques',
+    contracts: 'Rédaction de contrats',
+    cases: 'Dossiers clients',
+    settings: 'Sauvegarde & Application',
+  };
+
+  const navItems: Array<{ id: Section; label: string; icon: React.ReactNode; count?: number }> = [
+    { id: 'dashboard', label: 'Tableau de bord', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'acts', label: 'Actes juridiques', icon: <FileText className="h-4 w-4" />, count: acts.length },
+    { id: 'contracts', label: 'Contrats', icon: <FileSignature className="h-4 w-4" />, count: contracts.length },
+    { id: 'cases', label: 'Dossiers clients', icon: <FolderOpen className="h-4 w-4" />, count: cases.length },
+    { id: 'settings', label: 'Sauvegarde & App', icon: <Smartphone className="h-4 w-4" /> },
+  ];
+
+  const primaryCreateAction = () => {
+    if (section === 'contracts') return { label: 'Nouveau contrat', onClick: handleCreateContract };
+    if (section === 'cases') return { label: 'Nouveau dossier', onClick: handleCreateCase };
+    return { label: 'Nouvel acte', onClick: handleCreateAct };
+  };
+
+  const primaryCta = primaryCreateAction();
+
+  return (
+    <div className="min-h-screen bg-[#f8fafc] text-slate-900 flex">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden no-print"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      {/* Left Navigation Sidebar */}
+      <aside
+        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white border-r border-slate-200 flex flex-col justify-between transition-transform duration-200 ${
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+      >
+        <div>
+          {/* Brand */}
+          <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                setSection('dashboard');
+                setMobileNavOpen(false);
+              }}
+              className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
+            >
+              <span className="h-8 w-8 rounded-lg bg-[#1e3a8a] text-white flex items-center justify-center shrink-0">
+                <Scale className="h-4 w-4" />
+              </span>
+              <span className="text-base font-bold tracking-tight text-slate-900">JurisActe</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900"
+              aria-label="Fermer le menu"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* Primary Nav */}
+          <nav className="p-3 space-y-1">
+            {navItems.map((item) => {
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setSection(item.id);
+                    setMobileNavOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#1e3a8a] text-white'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </span>
+                  {typeof item.count === 'number' && (
+                    <span
+                      className={`text-xs font-mono tabular-nums ${
+                        active ? 'text-blue-100' : 'text-slate-400'
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Bottom Workspace Actions */}
+        <div className="p-4 border-t border-slate-200 space-y-2">
+          {!isInstalled && isInstallable && (
+            <button
+              type="button"
+              onClick={install}
+              className="w-full flex items-center justify-center gap-2 bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Installer sur l’appareil</span>
+            </button>
+          )}
+          {!isInstalled && !isInstallable && isIOS && (
+            <button
+              type="button"
+              onClick={() => setShowIOSGuide(true)}
+              className="w-full flex items-center justify-center gap-2 border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              <span>Installer sur iOS</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenStudio}
+            className="w-full flex items-center justify-center gap-2 border border-slate-200 hover:bg-slate-50 text-slate-600 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Studio APK2PWA</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Bar Contract (Breadcrumb + Search + 1 Primary Action) */}
+        <header className="no-print h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 rounded-lg"
+              aria-label="Ouvrir le menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="text-slate-400 hidden sm:inline">JurisActe</span>
+              <span className="text-slate-300 hidden sm:inline">/</span>
+              <h1 className="font-semibold text-slate-900 truncate">{sectionLabels[section]}</h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="relative hidden md:block w-64">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Rechercher acte, contrat, dossier..."
+                className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg pl-9 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1e3a8a]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={primaryCta.onClick}
+              className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{primaryCta.label}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Search Bar */}
+        <div className="no-print md:hidden px-4 py-2.5 bg-white border-b border-slate-200">
+          <div className="relative">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Rechercher un acte, contrat ou dossier..."
+              className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+            />
+          </div>
+        </div>
+
+        {/* Main Viewport */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {/* SECTION 1: TABLEAU DE BORD */}
+          {section === 'dashboard' && (
+            <div className="space-y-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+                    Espace de travail juridique
+                  </h2>
+                  <p className="text-sm text-slate-600 mt-1">
+                    Rédigez vos actes, structurez vos contrats et suivez vos dossiers clients même sans connexion internet.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCreateContract}
+                    className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                  >
+                    + Contrat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCreateCase}
+                    className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                  >
+                    + Dossier
+                  </button>
+                </div>
+              </div>
+
+              {/* KPI Strip (Flat single-elevation hairline borders, tabular numerals) */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+                <div className="p-5">
+                  <div className="text-xs font-medium text-slate-500">Actes enregistrés</div>
+                  <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{acts.length}</div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {acts.filter((a) => a.status === 'Finalisé' || a.status === 'Signé').length} finalisés
+                  </div>
+                </div>
+                <div className="p-5">
+                  <div className="text-xs font-medium text-slate-500">Contrats suivis</div>
+                  <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{contracts.length}</div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {contracts.filter((c) => c.status === 'Signé').length} signés
+                  </div>
+                </div>
+                <div className="p-5">
+                  <div className="text-xs font-medium text-slate-500">Dossiers clients</div>
+                  <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{cases.length}</div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {cases.filter((c) => c.status === 'Actif').length} en cours
+                  </div>
+                </div>
+                <div className="p-5">
+                  <div className="text-xs font-medium text-slate-500">Stockage local hors-ligne</div>
+                  <div className="text-2xl font-bold text-emerald-700 mt-1">Prêt</div>
+                  <div className="text-xs text-slate-500 mt-1">Enregistrement automatique</div>
+                </div>
+              </div>
+
+              {/* Recent Acts & Upcoming Hearings */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-slate-900">Actes & Contrats récents</h3>
+                    <button
+                      type="button"
+                      onClick={() => setSection('acts')}
+                      className="text-xs font-medium text-[#1e3a8a] hover:underline whitespace-nowrap shrink-0"
+                    >
+                      Tout afficher
+                    </button>
+                  </div>
+                  <div className="divide-y divide-slate-200">
+                    {filteredActs.slice(0, 4).map((act) => (
+                      <button
+                        key={act.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedActId(act.id);
+                          setSection('acts');
+                        }}
+                        className="w-full text-left px-5 py-4 hover:bg-slate-50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-slate-900 truncate">{act.title}</div>
+                          <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono tabular-nums">{act.reference}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{act.client}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">{formatDateFr(act.updatedAt)}</span>
+                          </div>
+                        </div>
+                        <StatusIndicator status={act.status} />
+                      </button>
+                    ))}
+                    {filteredContracts.slice(0, 2).map((ctr) => (
+                      <button
+                        key={ctr.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedContractId(ctr.id);
+                          setSection('contracts');
+                        }}
+                        className="w-full text-left px-5 py-4 hover:bg-slate-50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-slate-900 truncate">{ctr.title}</div>
+                          <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono tabular-nums">{ctr.reference}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{ctr.parties}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">{ctr.amount}</span>
+                          </div>
+                        </div>
+                        <StatusIndicator status={ctr.status} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Case Deadlines */}
+                <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-slate-900">Échéances dossiers</h3>
+                    <button
+                      type="button"
+                      onClick={() => setSection('cases')}
+                      className="text-xs font-medium text-[#1e3a8a] hover:underline whitespace-nowrap shrink-0"
+                    >
+                      Gérer
+                    </button>
+                  </div>
+                  <div className="divide-y divide-slate-200">
+                    {filteredCases.map((c) => {
+                      const doneCount = c.checklist.filter((i) => i.done).length;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCaseId(c.id);
+                            setSection('cases');
+                          }}
+                          className="w-full text-left px-5 py-4 hover:bg-slate-50 transition-colors space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-medium text-[#1e3a8a] tabular-nums">
+                              {c.reference}
+                            </span>
+                            <span className="text-xs text-slate-500 tabular-nums">
+                              {formatDateFr(c.nextHearing)}
+                            </span>
+                          </div>
+                          <div className="text-sm font-semibold text-slate-900 truncate">{c.title}</div>
+                          <div className="text-xs text-slate-500">
+                            {c.client} · {doneCount}/{c.checklist.length} pièces
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SECTION 2: ACTES JURIDIQUES */}
+          {section === 'acts' && (
+            <div className="space-y-4">
+              {/* Filter Bar */}
+              <div className="no-print flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg overflow-x-auto max-w-full">
+                  {(['Tous', ...STATUS_OPTIONS] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStatusFilter(st)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        statusFilter === st
+                          ? 'bg-[#1e3a8a] text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Master List */}
+                <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+                  {filteredActs.length === 0 ? (
+                    <div className="p-6 text-center space-y-3">
+                      <p className="text-sm text-slate-500">Aucun acte ne correspond à ce filtre.</p>
+                      <button
+                        type="button"
+                        onClick={handleCreateAct}
+                        className="bg-[#1e3a8a] text-white px-4 py-2 rounded-lg text-xs font-medium"
+                      >
+                        Créer un acte
+                      </button>
+                    </div>
+                  ) : (
+                    filteredActs.map((act) => {
+                      const active = selectedAct?.id === act.id;
+                      return (
+                        <button
+                          key={act.id}
+                          type="button"
+                          onClick={() => setSelectedActId(act.id)}
+                          className={`w-full text-left p-4 transition-colors ${
+                            active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="font-mono text-xs text-[#1e3a8a] tabular-nums">
+                              {act.reference}
+                            </span>
+                            <StatusIndicator status={act.status} />
+                          </div>
+                          <div className="text-sm font-semibold text-slate-900 line-clamp-2">
+                            {act.title}
+                          </div>
+                          <div className="text-xs text-slate-500 mt-1 truncate">
+                            {act.client} · {formatDateFr(act.updatedAt)}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Detail Editor */}
+                <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 print-only-area">
+                  {selectedAct ? (
+                    <div className="space-y-5">
+                      <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200">
+                        <div className="text-xs text-slate-500 font-mono tabular-nums">
+                          {selectedAct.reference} · Modifié le {formatDateFr(selectedAct.updatedAt)}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyText(selectedAct.content, selectedAct.id)}
+                            className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            {copiedId === selectedAct.id ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                            <span>{copiedId === selectedAct.id ? 'Copié' : 'Copier'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateAct(selectedAct)}
+                            className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap"
+                          >
+                            Dupliquer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadTextFile(
+                                `${selectedAct.reference.toLowerCase()}.txt`,
+                                `${selectedAct.title}\nClient : ${selectedAct.client}\nDossier : ${selectedAct.caseRef}\nStatut : ${selectedAct.status}\n\n${selectedAct.content}`
+                              )
+                            }
+                            className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Exporter</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => window.print()}
+                            className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>Imprimer / PDF</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAct(selectedAct.id)}
+                            className="border border-red-200 hover:bg-red-50 text-red-700 p-1.5 rounded-lg"
+                            aria-label="Supprimer l'acte"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="sm:col-span-2">
+                          <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                            Intitulé de l’acte
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedAct.title}
+                            onChange={(e) =>
+                              setActs((prev) =>
+                                prev.map((a) =>
+                                  a.id === selectedAct.id
+                                    ? { ...a, title: e.target.value, updatedAt: todayIso }
+                                    : a
+                                )
+                              )
+                            }
+                            className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                          />
+                        </div>
+                        <div>
+                          <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                            Client / Bénéficiaire
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedAct.client}
+                            onChange={(e) =>
+                              setActs((prev) =>
+                                prev.map((a) =>
+                                  a.id === selectedAct.id
+                                    ? { ...a, client: e.target.value, updatedAt: todayIso }
+                                    : a
+                                )
+                              )
+                            }
+                            className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                              Dossier lié
+                            </label>
+                            <input
+                              type="text"
+                              value={selectedAct.caseRef}
+                              onChange={(e) =>
+                                setActs((prev) =>
+                                  prev.map((a) =>
+                                    a.id === selectedAct.id
+                                      ? { ...a, caseRef: e.target.value, updatedAt: todayIso }
+                                      : a
+                                  )
+                                )
+                              }
+                              className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                            />
+                          </div>
+                          <div>
+                            <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                              Statut
+                            </label>
+                            <select
+                              value={selectedAct.status}
+                              onChange={(e) =>
+                                setActs((prev) =>
+                                  prev.map((a) =>
+                                    a.id === selectedAct.id
+                                      ? {
+                                          ...a,
+                                          status: e.target.value as DocumentStatus,
+                                          updatedAt: todayIso,
+                                        }
+                                      : a
+                                  )
+                                )
+                              }
+                              className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                            >
+                              {STATUS_OPTIONS.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                          Corps de l’acte
+                        </label>
+                        <textarea
+                          rows={14}
+                          value={selectedAct.content}
+                          onChange={(e) =>
+                            setActs((prev) =>
+                              prev.map((a) =>
+                                a.id === selectedAct.id
+                                  ? { ...a, content: e.target.value, updatedAt: todayIso }
+                                  : a
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg p-4 text-sm leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="py-16 text-center text-sm text-slate-500">
+                      Sélectionnez ou créez un acte juridique pour commencer la rédaction.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SECTION 3: CONTRATS */}
+          {section === 'contracts' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Contracts List */}
+              <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+                {filteredContracts.length === 0 ? (
+                  <div className="p-6 text-center space-y-3">
+                    <p className="text-sm text-slate-500">Aucun contrat enregistré.</p>
+                    <button
+                      type="button"
+                      onClick={handleCreateContract}
+                      className="bg-[#1e3a8a] text-white px-4 py-2 rounded-lg text-xs font-medium"
+                    >
+                      Créer un contrat
+                    </button>
+                  </div>
+                ) : (
+                  filteredContracts.map((ctr) => {
+                    const active = selectedContract?.id === ctr.id;
+                    return (
+                      <button
+                        key={ctr.id}
+                        type="button"
+                        onClick={() => setSelectedContractId(ctr.id)}
+                        className={`w-full text-left p-4 transition-colors ${
+                          active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="font-mono text-xs text-[#1e3a8a] tabular-nums">
+                            {ctr.reference}
+                          </span>
+                          <StatusIndicator status={ctr.status} />
+                        </div>
+                        <div className="text-sm font-semibold text-slate-900 line-clamp-2">
+                          {ctr.title}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-1 truncate">
+                          {ctr.parties} · {ctr.amount}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Contract Editor & Clause Inserter */}
+              <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 print-only-area">
+                {selectedContract ? (
+                  <div className="space-y-5">
+                    <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200">
+                      <span className="text-xs font-mono text-slate-500 tabular-nums">
+                        {selectedContract.reference} · {formatDateFr(selectedContract.updatedAt)}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadTextFile(
+                              `${selectedContract.reference.toLowerCase()}.txt`,
+                              `${selectedContract.title}\nParties : ${selectedContract.parties}\nMontant : ${selectedContract.amount}\nDurée : ${selectedContract.duration}\n\n${selectedContract.content}`
+                            )
+                          }
+                          className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>Exporter</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => window.print()}
+                          className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          <span>Imprimer / PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteContract(selectedContract.id)}
+                          className="border border-red-200 hover:bg-red-50 text-red-700 p-1.5 rounded-lg"
+                          aria-label="Supprimer le contrat"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="sm:col-span-2">
+                        <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                          Titre du contrat
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedContract.title}
+                          onChange={(e) =>
+                            setContracts((prev) =>
+                              prev.map((c) =>
+                                c.id === selectedContract.id
+                                  ? { ...c, title: e.target.value, updatedAt: todayIso }
+                                  : c
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                          Parties contractantes
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedContract.parties}
+                          onChange={(e) =>
+                            setContracts((prev) =>
+                              prev.map((c) =>
+                                c.id === selectedContract.id
+                                  ? { ...c, parties: e.target.value, updatedAt: todayIso }
+                                  : c
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        />
+                      </div>
+                      <div>
+                        <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                          Montant / Valeur
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedContract.amount}
+                          onChange={(e) =>
+                            setContracts((prev) =>
+                              prev.map((c) =>
+                                c.id === selectedContract.id
+                                  ? { ...c, amount: e.target.value, updatedAt: todayIso }
+                                  : c
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        />
+                      </div>
+                      <div>
+                        <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                          Statut
+                        </label>
+                        <select
+                          value={selectedContract.status}
+                          onChange={(e) =>
+                            setContracts((prev) =>
+                              prev.map((c) =>
+                                c.id === selectedContract.id
+                                  ? {
+                                      ...c,
+                                      status: e.target.value as DocumentStatus,
+                                      updatedAt: todayIso,
+                                    }
+                                  : c
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        >
+                          {STATUS_OPTIONS.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* One-click Clause Inserter */}
+                    <div className="no-print pt-1">
+                      <div className="text-xs font-medium text-slate-600 mb-2">
+                        Insérer une clause type :
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {DEFAULT_CLAUSES.map((clause) => (
+                          <button
+                            key={clause.id}
+                            type="button"
+                            onClick={() => handleInsertClause(clause.text)}
+                            className="inline-flex items-center gap-1 border border-slate-200 bg-[#f8fafc] hover:bg-slate-100 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap"
+                          >
+                            <PlusCircle className="h-3.5 w-3.5 text-[#1e3a8a]" />
+                            <span>{clause.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="no-print block text-xs font-medium text-slate-600 mb-1">
+                        Rédaction du contrat
+                      </label>
+                      <textarea
+                        rows={13}
+                        value={selectedContract.content}
+                        onChange={(e) =>
+                          setContracts((prev) =>
+                            prev.map((c) =>
+                              c.id === selectedContract.id
+                                ? { ...c, content: e.target.value, updatedAt: todayIso }
+                                : c
+                            )
+                          )
+                        }
+                        className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg p-4 text-sm leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-16 text-center text-sm text-slate-500">
+                    Sélectionnez ou créez un contrat.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* SECTION 4: DOSSIERS CLIENTS */}
+          {section === 'cases' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+                {filteredCases.length === 0 ? (
+                  <div className="p-6 text-center space-y-3">
+                    <p className="text-sm text-slate-500">Aucun dossier trouvé.</p>
+                    <button
+                      type="button"
+                      onClick={handleCreateCase}
+                      className="bg-[#1e3a8a] text-white px-4 py-2 rounded-lg text-xs font-medium"
+                    >
+                      Créer un dossier
+                    </button>
+                  </div>
+                ) : (
+                  filteredCases.map((c) => {
+                    const active = selectedCase?.id === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setSelectedCaseId(c.id)}
+                        className={`w-full text-left p-4 transition-colors ${
+                          active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="font-mono text-xs text-[#1e3a8a] tabular-nums">
+                            {c.reference}
+                          </span>
+                          <StatusIndicator status={c.status} />
+                        </div>
+                        <div className="text-sm font-semibold text-slate-900 line-clamp-2">
+                          {c.title}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-1 truncate">
+                          {c.client} · Échéance {formatDateFr(c.nextHearing)}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
+                {selectedCase ? (
+                  <div className="space-y-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200">
+                      <span className="font-mono text-xs text-slate-500 tabular-nums">
+                        {selectedCase.reference} · Mis à jour le {formatDateFr(selectedCase.updatedAt)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCase(selectedCase.id)}
+                        className="border border-red-200 hover:bg-red-50 text-red-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Supprimer</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium text-slate-600 mb-1">
+                          Intitulé du dossier
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedCase.title}
+                          onChange={(e) =>
+                            setCases((prev) =>
+                              prev.map((c) =>
+                                c.id === selectedCase.id
+                                  ? { ...c, title: e.target.value, updatedAt: todayIso }
+                                  : c
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">
+                          Client
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedCase.client}
+                          onChange={(e) =>
+                            setCases((prev) =>
+                              prev.map((c) =>
+                                c.id === selectedCase.id
+                                  ? { ...c, client: e.target.value, updatedAt: todayIso }
+                                  : c
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">
+                          Juridiction / Autorité
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedCase.jurisdiction}
+                          onChange={(e) =>
+                            setCases((prev) =>
+                              prev.map((c) =>
+                                c.id === selectedCase.id
+                                  ? { ...c, jurisdiction: e.target.value, updatedAt: todayIso }
+                                  : c
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">
+                          Prochaine échéance / Audience
+                        </label>
+                        <input
+                          type="date"
+                          value={selectedCase.nextHearing}
+                          onChange={(e) =>
+                            setCases((prev) =>
+                              prev.map((c) =>
+                                c.id === selectedCase.id
+                                  ? { ...c, nextHearing: e.target.value, updatedAt: todayIso }
+                                  : c
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">
+                          État du dossier
+                        </label>
+                        <select
+                          value={selectedCase.status}
+                          onChange={(e) =>
+                            setCases((prev) =>
+                              prev.map((c) =>
+                                c.id === selectedCase.id
+                                  ? {
+                                      ...c,
+                                      status: e.target.value as CaseFile['status'],
+                                      updatedAt: todayIso,
+                                    }
+                                  : c
+                              )
+                            )
+                          }
+                          className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        >
+                          <option value="Actif">Actif</option>
+                          <option value="En attente">En attente</option>
+                          <option value="Clôturé">Clôturé</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Notes confidentielles & stratégie
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={selectedCase.notes}
+                        onChange={(e) =>
+                          setCases((prev) =>
+                            prev.map((c) =>
+                              c.id === selectedCase.id
+                                ? { ...c, notes: e.target.value, updatedAt: todayIso }
+                                : c
+                            )
+                          )
+                        }
+                        className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg p-3.5 text-sm leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                      />
+                    </div>
+
+                    {/* Checklist des pièces */}
+                    <div className="pt-2 border-t border-slate-200 space-y-3">
+                      <div className="text-xs font-semibold text-slate-800">
+                        Pièces justificatives & diligences ({selectedCase.checklist.filter((i) => i.done).length}/
+                        {selectedCase.checklist.length})
+                      </div>
+                      <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
+                        {selectedCase.checklist.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                          >
+                            <label className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer flex-1">
+                              <input
+                                type="checkbox"
+                                checked={item.done}
+                                onChange={() => handleToggleChecklist(selectedCase.id, item.id)}
+                                className="h-4 w-4 rounded border-slate-300 text-[#1e3a8a]"
+                              />
+                              <span className={item.done ? 'line-through text-slate-400' : ''}>
+                                {item.label}
+                              </span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteChecklistItem(selectedCase.id, item.id)}
+                              className="text-slate-400 hover:text-red-600 p-1"
+                              aria-label="Retirer la pièce"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <form onSubmit={handleAddChecklistItem} className="flex gap-2">
+                        <input
+                          type="text"
+                          value={newChecklistLabel}
+                          onChange={(e) => setNewChecklistLabel(e.target.value)}
+                          placeholder="Ajouter une pièce justificative ou démarche..."
+                          className="flex-1 bg-[#f8fafc] border border-slate-200 rounded-lg px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                        />
+                        <button
+                          type="submit"
+                          className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap"
+                        >
+                          Ajouter
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-16 text-center text-sm text-slate-500">
+                    Sélectionnez ou créez un dossier client.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* SECTION 5: SAUVEGARDE & INSTALLATION */}
+          {section === 'settings' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              {/* Install & QR */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">Installer JurisActe sur vos appareils</h2>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Accédez à vos actes et dossiers directement depuis l’écran d’accueil de votre téléphone ou ordinateur, même hors-ligne.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  {isInstalled ? (
+                    <div className="text-xs font-medium text-emerald-700 flex items-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>Application déjà installée sur cet appareil.</span>
+                    </div>
+                  ) : isInstallable ? (
+                    <button
+                      type="button"
+                      onClick={install}
+                      className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2"
+                    >
+                      <Download className="h-4 w-4" />
+                      <span>Installer maintenant</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowIOSGuide(true)}
+                      className="border border-slate-200 hover:bg-slate-50 text-slate-800 px-4 py-2.5 rounded-lg text-xs font-medium"
+                    >
+                      Voir la procédure d’installation mobile
+                    </button>
+                  )}
+                </div>
+
+                <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center gap-5">
+                  <div className="p-2 bg-white border border-slate-200 rounded-xl shrink-0">
+                    <QRCodeSVG
+                      value={liveUrl}
+                      size={148}
+                      bgColor="#ffffff"
+                      fgColor="#0f172a"
+                      level="M"
+                      includeMargin={true}
+                    />
+                  </div>
+                  <div className="space-y-2 text-xs text-slate-600">
+                    <div className="font-semibold text-slate-900">Ouvrir sur smartphone</div>
+                    <p>Scannez ce code avec l’appareil photo de votre téléphone pour lancer directement JurisActe.</p>
+                    <div className="font-mono text-[11px] text-[#1e3a8a] break-all">{liveUrl}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Backup & Restore */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">Sauvegarde et transfert des données</h2>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Vos actes, contrats et dossiers sont conservés localement sur cet appareil. Exportez un fichier de sauvegarde pour les transférer ailleurs.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={handleExportBackup}
+                    className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Exporter une sauvegarde (.json)</span>
+                  </button>
+
+                  <input
+                    ref={fileImportRef}
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={handleImportBackup}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileImportRef.current?.click()}
+                    className="border border-slate-200 hover:bg-slate-50 text-slate-800 px-4 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2"
+                  >
+                    <Upload className="h-4 w-4" />
+                    <span>Importer une sauvegarde</span>
+                  </button>
+                </div>
+
+                <div className="pt-4 border-t border-slate-200 flex items-center justify-between gap-4">
+                  <div className="text-xs text-slate-500">
+                    Vous souhaitez personnaliser le manifeste ou générer un autre pack PWA ?
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenStudio}
+                    className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0"
+                  >
+                    Ouvrir Studio APK2PWA
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Real Offline Status Indicator */}
+      {!isOnline && (
+        <div className="no-print fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
+          <WifiOff className="h-4 w-4 shrink-0" />
+          <span>Mode hors-ligne actif — données enregistrées localement</span>
+        </div>
+      )}
+
+      {/* Action Toast */}
+      {toastMsg && (
+        <div className="no-print fixed bottom-4 right-4 z-50 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* iOS / Manual Install Modal */}
+      {showIOSGuide && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-sm rounded-xl bg-white p-6 border border-slate-200 shadow-xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Installer JurisActe sur votre appareil</h3>
+            <ol className="text-xs text-slate-600 space-y-2 list-decimal list-inside leading-relaxed">
+              <li>
+                <strong>iPhone / iPad (Safari)</strong> : Touchez le bouton <strong>Partager</strong> puis choisissez <strong>Sur l’écran d’accueil</strong>.
+              </li>
+              <li>
+                <strong>Android (Chrome)</strong> : Ouvrez le menu <strong>⋮</strong> en haut à droite puis touchez <strong>Installer l’application</strong>.
+              </li>
+              <li>
+                <strong>Ordinateur (Chrome / Edge)</strong> : Cliquez sur l’icône d’installation dans la barre d’adresse en haut à droite.
+              </li>
+            </ol>
+            <button
+              type="button"
+              onClick={() => setShowIOSGuide(false)}
+              className="w-full bg-[#1e3a8a] hover:bg-[#172e6e] text-white py-2 rounded-lg text-xs font-semibold"
+            >
+              Fermer
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
