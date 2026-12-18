@@ -32,7 +32,9 @@ import {
   Eye,
   ExternalLink,
   Layers,
-  Sparkles
+  Sparkles,
+  BookOpen,
+  ArrowRight
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -73,8 +75,9 @@ import {
 } from '../utils/markdownActs';
 import TemplateBuilderSection, { StandardTemplate } from './TemplateBuilderSection';
 import { StepWizardModal } from './StepWizardModal';
+import UserGuideSection from './UserGuideSection';
 
-type Section = 'dashboard' | 'acts' | 'builder' | 'contracts' | 'cases' | 'settings';
+type Section = 'dashboard' | 'acts' | 'builder' | 'contracts' | 'cases' | 'settings' | 'guide';
 
 interface CompiledLibraryAct extends LegalAct {
   compilation?: string;
@@ -203,6 +206,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [actViewMode, setActViewMode] = useState<'edit' | 'preview'>('preview');
   const [actClauseStage, setActClauseStage] = useState<'Toutes' | ClauseStage>('Toutes');
   const [isImportingMd, setIsImportingMd] = useState(false);
+  const [isWizardOpen, setIsWizardOpen] = useState(false);
 
   const fileImportRef = useRef<HTMLInputElement>(null);
   const mdImportRef = useRef<HTMLInputElement>(null);
@@ -1024,10 +1028,21 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  const liveUrl =
-    typeof window !== 'undefined' && window.location.origin.includes('github.io')
-      ? `${window.location.origin}${window.location.pathname}`
-      : 'https://kiyou888-bit.github.io/JurisActe-PWA/';
+  const SHARED_APP_URL = 'https://ais-pre-gyhy5smbflrwdyrjhey7pe-1032154335570.europe-west2.run.app';
+  const [customLiveUrl, setCustomLiveUrl] = useState('');
+
+  const liveUrl = useMemo(() => {
+    if (customLiveUrl.trim()) return customLiveUrl.trim();
+    if (typeof window !== 'undefined' && window.location.origin) {
+      if (window.location.origin.includes('github.io')) {
+        return `${window.location.origin}${window.location.pathname}`;
+      }
+      if (window.location.origin.includes('run.app')) {
+        return window.location.origin;
+      }
+    }
+    return SHARED_APP_URL;
+  }, [customLiveUrl]);
 
   const handleAddLocalTemplate = (tpl: StandardTemplate) => {
     setLocalTemplates((prev) => [tpl, ...prev]);
@@ -1137,6 +1152,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     builder: 'Construction de modèles',
     contracts: 'Rédaction de contrats',
     cases: 'Dossiers clients',
+    guide: "Notice d'utilisation pas à pas",
     settings: 'Compte, Sauvegarde & App',
   };
 
@@ -1151,6 +1167,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     },
     { id: 'contracts', label: 'Contrats', icon: <FileSignature className="h-4 w-4" />, count: contracts.length },
     { id: 'cases', label: 'Dossiers clients', icon: <FolderOpen className="h-4 w-4" />, count: cases.length },
+    { id: 'guide', label: "Notice pas à pas", icon: <BookOpen className="h-4 w-4" /> },
     { id: 'settings', label: 'Compte & Sauvegarde', icon: <Smartphone className="h-4 w-4" /> },
   ];
 
@@ -1158,6 +1175,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     if (section === 'contracts') return { label: 'Nouveau contrat', onClick: handleCreateContract };
     if (section === 'cases') return { label: 'Nouveau dossier', onClick: handleCreateCase };
     if (section === 'builder') return { label: 'Actes sources', onClick: () => setSection('acts') };
+    if (section === 'guide') return { label: 'Lancer l’assistant', onClick: () => setIsWizardOpen(true) };
     return { label: 'Nouvel acte', onClick: () => handleCreateAct() };
   };
 
@@ -1357,6 +1375,20 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
             <button
               type="button"
+              onClick={() => setSection('guide')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
+                section === 'guide'
+                  ? 'bg-blue-50 border-blue-200 text-[#1e3a8a]'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+              title="Consulter la notice d'utilisation pas à pas"
+            >
+              <BookOpen className="h-4 w-4 text-[#1e3a8a]" />
+              <span className="hidden sm:inline">Notice pas à pas</span>
+            </button>
+
+            <button
+              type="button"
               onClick={primaryCta.onClick}
               className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
@@ -1503,6 +1535,33 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0"
                   >
                     + Dossier
+                  </button>
+                </div>
+              </div>
+
+              {/* Notice d'utilisation Banner */}
+              <div className="bg-gradient-to-r from-blue-50 via-slate-50 to-blue-50/60 border border-blue-200 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-2xs">
+                <div className="flex items-start gap-3.5">
+                  <div className="h-10 w-10 rounded-xl bg-[#1e3a8a] text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <BookOpen className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Vous vous sentez perdu ou découvrez l’application ?
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                      Consultez la <strong>Notice d’utilisation pas à pas</strong> : maîtrisez la recherche parmi les 487 actes, les 490 modèles standards anonymisés avec mentions entre crochets, l’assistant interactif et l’impression judiciaire.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSection('guide')}
+                    className="px-4 py-2 rounded-lg bg-[#1e3a8a] hover:bg-[#152a65] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
+                  >
+                    <span>Consulter le guide pas à pas</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
@@ -1741,6 +1800,15 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                   >
                     <Upload className="h-3.5 w-3.5 text-[#1e3a8a]" />
                     <span>{isImportingMd ? 'Importation...' : 'Importer .md / .zip'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSection('guide')}
+                    className="border border-blue-200 bg-blue-50/60 hover:bg-blue-100 text-[#1e3a8a] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    title="Consulter la notice d'utilisation pas à pas"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[#1e3a8a]" />
+                    <span>Notice pas à pas</span>
                   </button>
                 </div>
               </div>
@@ -2018,11 +2086,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                               <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    // Open Step-by-Step Wizard Modal state or run guided prompt
-                                    const modal = document.getElementById('wizard-modal');
-                                    if (modal) modal.style.display = 'flex';
-                                  }}
+                                  onClick={() => setIsWizardOpen(true)}
                                   className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
                                 >
                                   <Layers className="h-3.5 w-3.5" />
@@ -2105,7 +2169,8 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
                       {/* Step-by-Step Wizard Modal */}
                       <StepWizardModal
-                        isOpen={false}
+                        isOpen={isWizardOpen}
+                        onClose={() => setIsWizardOpen(false)}
                         act={selectedAct}
                         availableClauses={availableClauses}
                         onSave={(newContent) => {
@@ -2657,6 +2722,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
               onDeleteCloudTemplate={handleDeleteCloudTemplate}
               onInstantiateAct={handleInstantiateActFromBuilder}
               onNotify={notify}
+              onOpenGuide={() => setSection('guide')}
             />
           )}
 
@@ -2699,7 +2765,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                 </div>
 
                 <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center gap-5">
-                  <div className="p-2 bg-white border border-slate-200 rounded-xl shrink-0">
+                  <div className="p-2 bg-white border border-slate-200 rounded-xl shrink-0 shadow-xs">
                     <QRCodeSVG
                       value={liveUrl}
                       size={148}
@@ -2709,10 +2775,59 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       includeMargin={true}
                     />
                   </div>
-                  <div className="space-y-2 text-xs text-slate-600">
-                    <div className="font-semibold text-slate-900">Ouvrir sur smartphone</div>
-                    <p>Scannez ce code avec l’appareil photo de votre téléphone pour lancer directement JurisActe.</p>
-                    <div className="font-mono text-[11px] text-[#1e3a8a] break-all">{liveUrl}</div>
+                  <div className="space-y-2.5 text-xs text-slate-600 flex-1 w-full">
+                    <div className="font-semibold text-slate-900 flex items-center justify-between">
+                      <span>Lien officiel de l’application</span>
+                      <a
+                        href={liveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[#1e3a8a] hover:underline text-[11px] font-medium"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>Ouvrir l’application</span>
+                      </a>
+                    </div>
+                    <p>Scannez ce QR Code avec l’appareil photo de votre smartphone pour ouvrir directement JurisActe.</p>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="url"
+                        value={liveUrl}
+                        onChange={(e) => setCustomLiveUrl(e.target.value)}
+                        placeholder={SHARED_APP_URL}
+                        className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 font-mono text-[11px] text-[#1e3a8a] focus:outline-none focus:border-[#1e3a8a]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(liveUrl);
+                          notify('Lien de l’application copié dans le presse-papier.');
+                        }}
+                        className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 whitespace-nowrap"
+                        title="Copier le lien"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copier</span>
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                      <span>Raccourcis :</span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomLiveUrl(SHARED_APP_URL)}
+                        className="text-[#1e3a8a] hover:underline font-mono"
+                      >
+                        Lien partagé Cloud Run
+                      </button>
+                      <span>·</span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomLiveUrl('https://kiyou888-bit.github.io/JurisActe-PWA/')}
+                        className="text-[#1e3a8a] hover:underline font-mono"
+                      >
+                        GitHub Pages
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2809,6 +2924,22 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                 </div>
               </div>
             </div>
+          )}
+
+          {/* SECTION 6: NOTICE D'UTILISATION PAS À PAS */}
+          {section === 'guide' && (
+            <UserGuideSection
+              onNavigate={(target) => setSection(target)}
+              onOpenWizard={() => {
+                if (!selectedAct && displayedActs.length > 0) {
+                  setSelectedActId(displayedActs[0].id);
+                }
+                setIsWizardOpen(true);
+              }}
+              totalActs={displayedActs.length}
+              totalTemplates={localTemplates.length + cloudTemplates.length}
+              totalClauses={availableClauses.length}
+            />
           )}
         </main>
       </div>

@@ -22,6 +22,7 @@ import {
   Upload,
   Wand2,
   X,
+  BookOpen,
 } from 'lucide-react';
 import { CLAUSE_STAGES, ClauseStage } from '../data/legalDefaults';
 import {
@@ -78,6 +79,7 @@ interface TemplateBuilderSectionProps {
     renderedContent: string
   ) => Promise<void>;
   onNotify: (msg: string) => void;
+  onOpenGuide?: () => void;
 }
 
 interface SmartPreset {
@@ -238,6 +240,7 @@ export default function TemplateBuilderSection({
   onDeleteCloudTemplate,
   onInstantiateAct,
   onNotify,
+  onOpenGuide,
 }: TemplateBuilderSectionProps) {
   const [sourceSearch, setSourceSearch] = useState('');
   const [sourceCategory, setSourceCategory] = useState<string>('Toutes');
@@ -842,6 +845,17 @@ export default function TemplateBuilderSection({
               <span>
                 {isZipping ? 'Préparation...' : `Tout télécharger (.zip · ${allTemplates.length})`}
               </span>
+            </button>
+          )}
+          {onOpenGuide && (
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="border border-blue-200 bg-blue-50/60 hover:bg-blue-100 text-[#1e3a8a] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              title="Consulter la notice d'utilisation pas à pas"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-[#1e3a8a]" />
+              <span>Notice pas à pas</span>
             </button>
           )}
         </div>

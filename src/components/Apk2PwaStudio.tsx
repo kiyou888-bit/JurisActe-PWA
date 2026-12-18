@@ -176,11 +176,17 @@ export default function Apk2PwaStudio({ onBackToApp }: { onBackToApp?: () => voi
   const [simOnline, setSimOnline] = useState<boolean>(true);
   const [simInstalled, setSimInstalled] = useState<boolean>(false);
   const [showIOSModal, setShowIOSModal] = useState<boolean>(false);
+  const SHARED_APP_URL = 'https://ais-pre-gyhy5smbflrwdyrjhey7pe-1032154335570.europe-west2.run.app';
   const [qrUrl, setQrUrl] = useState<string>(() => {
-    if (typeof window !== 'undefined' && window.location.origin.includes('github.io')) {
-      return `${window.location.origin}${window.location.pathname}`;
+    if (typeof window !== 'undefined' && window.location.origin) {
+      if (window.location.origin.includes('github.io')) {
+        return `${window.location.origin}${window.location.pathname}`;
+      }
+      if (window.location.origin.includes('run.app')) {
+        return window.location.origin;
+      }
     }
-    return 'https://kiyou888-bit.github.io/JurisActe-PWA/';
+    return SHARED_APP_URL;
   });
 
   const handleDownloadQrPng = () => {
@@ -1262,7 +1268,7 @@ registerRoute(
                 <div className="bg-white p-3 rounded-2xl inline-block mx-auto shadow-xl border-2 border-blue-500/30">
                   <QRCodeSVG
                     id="pwa-qr-svg"
-                    value={qrUrl.trim() || 'https://kiyou888-bit.github.io/JurisActe-PWA/'}
+                    value={qrUrl.trim() || SHARED_APP_URL}
                     size={200}
                     bgColor="#ffffff"
                     fgColor="#000000"
@@ -1303,7 +1309,7 @@ registerRoute(
                       <span>Télécharger PNG</span>
                     </button>
                     <a
-                      href={qrUrl.trim() || 'https://kiyou888-bit.github.io/JurisActe-PWA/'}
+                      href={qrUrl.trim() || SHARED_APP_URL}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="flex-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5"
