@@ -251,22 +251,17 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     return () => unsub();
   }, []);
 
-  // Load compiled Markdown acts dataset (offline-cached via Service Worker)
+  // Load pre-generated 490 anonymized standard templates dataset
   useEffect(() => {
     let cancelled = false;
-    fetch('./data/compiled-acts.json', { cache: 'no-cache' })
+    fetch('./data/standard-templates-490.json', { cache: 'no-cache' })
       .then((res) => (res.ok ? res.json() : []))
-      .then((items: CompiledLibraryAct[]) => {
-        if (!cancelled && Array.isArray(items)) {
-          setCompiledActs(items);
+      .then((items: StandardTemplate[]) => {
+        if (!cancelled && Array.isArray(items) && items.length > 0) {
+          setLocalTemplates((prev) => (prev.length === 0 ? items : prev));
         }
       })
-      .catch(() => {
-        // Ignore if unavailable offline before first cache
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingCompiled(false);
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };

@@ -9,6 +9,7 @@ const CORE_ASSETS = [
   './index.html',
   './manifest.webmanifest',
   './data/compiled-acts.json',
+  './data/standard-templates-490.json',
   './pwa-192x192.png',
   './pwa-512x512.png',
   './pwa-maskable-512x512.png'
