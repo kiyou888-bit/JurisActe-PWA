@@ -403,3 +403,71 @@ export async function deleteFirestoreClause(uid: string, clauseId: string): Prom
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function createFirestoreTemplate(
+  uid: string,
+  input: {
+    id?: string;
+    title: string;
+    category: string;
+    referenceCode: string;
+    description: string;
+    body: string;
+    fields: FirestoreTemplateField[];
+    optionalClauses: FirestoreTemplateClause[];
+  }
+): Promise<FirestoreTemplate> {
+  const templateId = input.id || `tpl_${Date.now()}`;
+  const path = `users/${uid}/templates/${templateId}`;
+  const safeCategory = normalizeCategory(input.category);
+  const safeFields: FirestoreTemplateField[] = (input.fields || []).slice(0, 60).map((f) => ({
+    key: String(f.key || '').slice(0, 64),
+    label: String(f.label || f.key || '').slice(0, 120),
+    type: f.type || 'text',
+    section: f.section ? String(f.section).slice(0, 80) : undefined,
+    placeholder: f.placeholder ? String(f.placeholder).slice(0, 160) : undefined,
+    required: Boolean(f.required),
+    ...(Array.isArray(f.options) && f.options.length > 0 ? { options: f.options.slice(0, 20) } : {}),
+  }));
+  const safeClauses: FirestoreTemplateClause[] = (input.optionalClauses || []).slice(0, 20).map((c) => ({
+    key: String(c.key || '').slice(0, 64),
+    title: String(c.title || '').slice(0, 160),
+    body: String(c.body || '').slice(0, 10000),
+    defaultEnabled: Boolean(c.defaultEnabled),
+  }));
+
+  const payload = {
+    ownerId: uid,
+    title: (input.title || 'Modèle standard').slice(0, 200),
+    category: safeCategory,
+    referenceCode: (input.referenceCode || 'MOD-STD').slice(0, 32),
+    description: (input.description || '').slice(0, 500),
+    body: (input.body || '').slice(0, 100000),
+    fields: safeFields,
+    optionalClauses: safeClauses,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'templates', templateId), payload);
+    const now = new Date().toISOString();
+    return {
+      ...payload,
+      id: templateId,
+      createdAt: now,
+      updatedAt: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteFirestoreTemplate(uid: string, templateId: string): Promise<void> {
+  const path = `users/${uid}/templates/${templateId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'templates', templateId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

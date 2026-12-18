@@ -95,6 +95,256 @@ Return a valid JSON object with the following fields:
     }
   });
 
+  app.post('/api/build-standard-template', async (req, res) => {
+    try {
+      const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+      if (!apiKey) {
+        return res.status(500).json({
+          success: false,
+          error: 'Clé API Gemini serveur manquante (GEMINI_API_KEY).',
+        });
+      }
+
+      const {
+        targetTitle,
+        category,
+        instructions,
+        sourceActs,
+        clausesContext,
+      } = req.body as {
+        targetTitle?: string;
+        category?: string;
+        instructions?: string;
+        sourceActs?: Array<{
+          id?: string;
+          title?: string;
+          reference?: string;
+          category?: string;
+          client?: string;
+          content?: string;
+        }>;
+        clausesContext?: Array<{ title?: string; body?: string }>;
+      };
+
+      if (!Array.isArray(sourceActs) || sourceActs.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Sélectionnez au moins un acte ou modèle source pour construire le modèle standard.',
+        });
+      }
+
+      const allowedCategories = [
+        'Actes préalables',
+        'OHADA & Recouvrement',
+        'Civil & Statut personnel',
+        'Pénal',
+        'Administratif & Foncier',
+        'Social & Travail',
+        'Cassation & Mémoires',
+        'Contrats & Autre',
+      ];
+
+      const selectedSources = sourceActs.slice(0, 6);
+      const maxCharsPerSource = Math.max(3500, Math.floor(32000 / selectedSources.length));
+
+      const sourcesBlock = selectedSources
+        .map((src, idx) => {
+          const snippet = String(src.content || '').trim().slice(0, maxCharsPerSource);
+          return [
+            `=== SOURCE ${idx + 1} ===`,
+            `Titre: ${src.title || 'Sans titre'}`,
+            `Référence: ${src.reference || 'N/A'}`,
+            `Catégorie: ${src.category || 'Non classée'}`,
+            `Parties/Client: ${src.client || 'N/A'}`,
+            `Contenu:`,
+            snippet,
+          ].join('\n');
+        })
+        .join('\n\n');
+
+      const clausesBlock =
+        Array.isArray(clausesContext) && clausesContext.length > 0
+          ? '\n\nCLAUSES TYPES À INTÉGRER OU PROPOSER EN OPTION:\n' +
+            clausesContext
+              .slice(0, 8)
+              .map((c, idx) => `- [${idx + 1}] ${c.title || 'Clause'}: ${String(c.body || '').slice(0, 1200)}`)
+              .join('\n')
+          : '';
+
+      const systemInstruction = `Tu es un juriste rédacteur principal spécialisé en droit OHADA, droit camerounais et procédure francophone (civil, commercial, recouvrement, social, administratif, pénal et cassation).
+
+Ta mission est d'analyser intelligemment plusieurs actes juridiques existants fournis par l'utilisateur afin de CONSTRUIRE UN MODÈLE STANDARD RÉUTILISABLE, structuré en Markdown propre et prêt à être rempli ou téléchargé.
+
+Règles impératives :
+1. Synthétise les meilleures formulations, la structure procédurale canonique (en-tête juridictionnel, qualité des parties, visas/textes applicables, exposé des faits et de la procédure, discussion/moyens en la forme et au fond, dispositif « PAR CES MOTIFS », date et signature) issues des sources.
+2. Remplace TOUTES les données nominatives et spécifiques aux dossiers d'origine (noms des parties, avocats, dates précises, montants, numéros de dossier/RCCM/pourvoi, adresses, juridictions spécifiques si variables, faits propres) par des variables explicites entre doubles accolades en snake_case ASCII : ex. {{demandeur_nom}}, {{demandeur_domicile}}, {{defendeur_nom}}, {{juridiction}}, {{date_acte}}, {{montant_principal}}, {{expose_faits}}.
+3. Déclare CHAQUE variable utilisée dans le champ "fields" avec un libellé clair en français, un type adapté ("text", "textarea", "date", "number", "select"), une section logique (ex. "Juridiction & En-tête", "Parties", "Faits & Moyens", "Dispositif"), un placeholder réaliste et required (boolean).
+4. Propose 2 à 4 clauses ou paragraphes optionnels pertinents dans "optionalClauses" (ex. exécution provisoire, astreinte, article 700 / dépens, réserve de droits, demande reconventionnelle), pouvant eux-mêmes contenir des {{variables}}.
+5. Rédige "body" en Markdown structuré (#, ##, **gras**, listes numérotées) sans artefacts de numérisation (-- page N --, numéros de page isolés, fautes manifestes de césure).
+6. Le champ "category" doit être STRICTEMENT l'une des valeurs suivantes : ${allowedCategories.join(' | ')}.`;
+
+      const userPrompt = [
+        targetTitle ? `Intitulé souhaité pour le modèle standard : ${targetTitle}` : 'Propose un intitulé standard clair et professionnel.',
+        category && allowedCategories.includes(category)
+          ? `Catégorie cible souhaitée : ${category}`
+          : 'Déduis la catégorie juridique la plus exacte.',
+        instructions ? `Directives de construction du praticien : ${instructions}` : '',
+        '',
+        'ACTES SOURCES À ANALYSER ET FUSIONNER :',
+        sourcesBlock,
+        clausesBlock,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const responseSchema = {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          category: { type: 'string' },
+          referenceCode: { type: 'string' },
+          description: { type: 'string' },
+          sourceSynthesisNote: { type: 'string' },
+          body: { type: 'string' },
+          fields: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                key: { type: 'string' },
+                label: { type: 'string' },
+                type: { type: 'string' },
+                section: { type: 'string' },
+                placeholder: { type: 'string' },
+                required: { type: 'boolean' },
+              },
+              required: ['key', 'label', 'type', 'section', 'placeholder', 'required'],
+            },
+          },
+          optionalClauses: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                key: { type: 'string' },
+                title: { type: 'string' },
+                body: { type: 'string' },
+                defaultEnabled: { type: 'boolean' },
+              },
+              required: ['key', 'title', 'body', 'defaultEnabled'],
+            },
+          },
+        },
+        required: [
+          'title',
+          'category',
+          'referenceCode',
+          'description',
+          'sourceSynthesisNote',
+          'body',
+          'fields',
+          'optionalClauses',
+        ],
+      };
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: userPrompt,
+        system_instruction: systemInstruction,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: responseSchema,
+        },
+      });
+
+      let jsonText = interaction.output_text?.trim() || '';
+      if (!jsonText) {
+        return res.status(502).json({
+          success: false,
+          error: 'Le modèle n’a renvoyé aucun contenu.',
+        });
+      }
+      if (jsonText.startsWith('```')) {
+        jsonText = jsonText.replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/\s*```$/, '');
+      }
+
+      const parsed = JSON.parse(jsonText);
+
+      // Normalize fields & ensure every {{placeholder}} in body/clauses is represented in fields
+      const rawFields = Array.isArray(parsed.fields) ? parsed.fields : [];
+      const allowedFieldTypes = new Set(['text', 'textarea', 'date', 'number', 'select']);
+      const normalizedFields = rawFields
+        .filter((f: any) => f && typeof f.key === 'string' && f.key.trim())
+        .map((f: any) => ({
+          key: String(f.key).trim().replace(/[^a-zA-Z0-9_]/g, '_'),
+          label: String(f.label || f.key).trim(),
+          type: allowedFieldTypes.has(f.type) ? f.type : 'text',
+          section: String(f.section || 'Informations générales').trim(),
+          placeholder: String(f.placeholder || '').trim(),
+          required: Boolean(f.required),
+        }));
+
+      const knownKeys = new Set(normalizedFields.map((f: any) => f.key));
+      const bodyStr = String(parsed.body || '');
+      const optionalClauses = (Array.isArray(parsed.optionalClauses) ? parsed.optionalClauses : [])
+        .filter((c: any) => c && typeof c.title === 'string' && typeof c.body === 'string')
+        .map((c: any, idx: number) => ({
+          key: String(c.key || `clause_${idx + 1}`).trim().replace(/[^a-zA-Z0-9_]/g, '_'),
+          title: String(c.title).trim(),
+          body: String(c.body).trim(),
+          defaultEnabled: Boolean(c.defaultEnabled),
+        }));
+
+      const allTextToScan = [bodyStr, ...optionalClauses.map((c: any) => c.body)].join('\n');
+      const placeholderMatches = allTextToScan.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}/g);
+      for (const m of placeholderMatches) {
+        const key = m[1];
+        if (!knownKeys.has(key)) {
+          knownKeys.add(key);
+          normalizedFields.push({
+            key,
+            label: key
+              .split('_')
+              .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+              .join(' '),
+            type: key.includes('date') ? 'date' : key.includes('faits') || key.includes('moyens') || key.includes('objet') ? 'textarea' : 'text',
+            section: 'Champs complémentaires',
+            placeholder: '',
+            required: false,
+          });
+        }
+      }
+
+      const finalCategory = allowedCategories.includes(parsed.category)
+        ? parsed.category
+        : category && allowedCategories.includes(category)
+          ? category
+          : 'Contrats & Autre';
+
+      res.json({
+        success: true,
+        template: {
+          title: String(parsed.title || targetTitle || 'Modèle standard juridique').slice(0, 180),
+          category: finalCategory,
+          referenceCode: String(parsed.referenceCode || 'MOD-STD').toUpperCase().slice(0, 24),
+          description: String(parsed.description || '').slice(0, 400),
+          sourceSynthesisNote: String(parsed.sourceSynthesisNote || '').slice(0, 800),
+          body: bodyStr,
+          fields: normalizedFields,
+          optionalClauses,
+        },
+      });
+    } catch (error: any) {
+      console.error('Error building standard template:', error);
+      res.status(500).json({
+        success: false,
+        error: error?.message || 'Échec lors de la construction du modèle standard.',
+      });
+    }
+  });
+
   // Vite middleware setup
   if (!isProduction) {
     const vite = await createViteServer({

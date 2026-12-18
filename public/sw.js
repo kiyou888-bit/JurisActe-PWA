@@ -1,8 +1,9 @@
 /**
  * Service Worker for JurisActe Legal Suite
- * Offline-first native cache strategy for static PWA hosting
+ * Network-first for HTML & data JSON so deployed updates appear immediately,
+ * Cache-first for immutable hashed assets, full offline fallback.
  */
-const CACHE_NAME = 'jurisacte-pwa-v3';
+const CACHE_NAME = 'jurisacte-pwa-v4';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -31,16 +32,33 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.includes('/api/')) return;
 
-  if (event.request.mode === 'navigate') {
+  const isFreshResource =
+    event.request.mode === 'navigate' ||
+    url.pathname.endsWith('/compiled-acts.json') ||
+    url.pathname.endsWith('/manifest.webmanifest') ||
+    url.pathname.endsWith('/index.html');
+
+  if (isFreshResource) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          if (response && response.status === 200) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
           return response;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() =>
+          caches.match(event.request).then((cached) => {
+            if (cached) return cached;
+            if (event.request.mode === 'navigate') {
+              return caches.match('./index.html');
+            }
+            return Response.error();
+          })
+        )
     );
     return;
   }

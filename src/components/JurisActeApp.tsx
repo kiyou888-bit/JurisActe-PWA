@@ -30,7 +30,8 @@ import {
   Save,
   Lock,
   Eye,
-  ExternalLink
+  ExternalLink,
+  Layers
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -48,7 +49,9 @@ import { auth, googleProvider } from '../firebase';
 import {
   createFirestoreAct,
   createFirestoreClause,
+  createFirestoreTemplate,
   deleteFirestoreAct,
+  deleteFirestoreTemplate,
   ensureUserProfile,
   FirestoreAct,
   FirestoreActStatus,
@@ -65,8 +68,9 @@ import {
   MarkdownActPreview,
   parsedActToLocalAct
 } from '../utils/markdownActs';
+import TemplateBuilderSection, { StandardTemplate } from './TemplateBuilderSection';
 
-type Section = 'dashboard' | 'acts' | 'contracts' | 'cases' | 'settings';
+type Section = 'dashboard' | 'acts' | 'builder' | 'contracts' | 'cases' | 'settings';
 
 interface CompiledLibraryAct extends LegalAct {
   compilation?: string;
@@ -79,6 +83,7 @@ const STORAGE_KEYS = {
   cases: 'jurisacte_cases_v1',
   compiledOverrides: 'jurisacte_compiled_overrides_v1',
   compiledDeleted: 'jurisacte_compiled_deleted_v1',
+  standardTemplates: 'jurisacte_standard_templates_v1',
 };
 
 function loadStored<T>(key: string, fallback: T): T {
@@ -179,6 +184,9 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     loadStored(STORAGE_KEYS.compiledDeleted, [])
   );
   const [localActs, setLocalActs] = useState<LegalAct[]>(() => loadStored(STORAGE_KEYS.acts, INITIAL_ACTS));
+  const [localTemplates, setLocalTemplates] = useState<StandardTemplate[]>(() =>
+    loadStored(STORAGE_KEYS.standardTemplates, [])
+  );
   const [contracts, setContracts] = useState<LegalContract[]>(() =>
     loadStored(STORAGE_KEYS.contracts, INITIAL_CONTRACTS)
   );
@@ -241,7 +249,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   // Load compiled Markdown acts dataset (offline-cached via Service Worker)
   useEffect(() => {
     let cancelled = false;
-    fetch('./data/compiled-acts.json')
+    fetch('./data/compiled-acts.json', { cache: 'no-cache' })
       .then((res) => (res.ok ? res.json() : []))
       .then((items: CompiledLibraryAct[]) => {
         if (!cancelled && Array.isArray(items)) {
@@ -299,6 +307,14 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       // Ignore quota errors
     }
   }, [cases]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.standardTemplates, JSON.stringify(localTemplates));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [localTemplates]);
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
@@ -1004,9 +1020,112 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       ? `${window.location.origin}${window.location.pathname}`
       : 'https://kiyou888-bit.github.io/JurisActe-PWA/';
 
+  const handleAddLocalTemplate = (tpl: StandardTemplate) => {
+    setLocalTemplates((prev) => [tpl, ...prev]);
+  };
+
+  const handleUpdateLocalTemplate = (id: string, patch: Partial<StandardTemplate>) => {
+    setLocalTemplates((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, ...patch, updatedAt: new Date().toISOString() } : t))
+    );
+  };
+
+  const handleDeleteLocalTemplate = (id: string) => {
+    setLocalTemplates((prev) => prev.filter((t) => t.id !== id));
+    notify('Modèle standard supprimé de l’espace local.');
+  };
+
+  const handleSaveTemplateToCloud = async (tpl: StandardTemplate) => {
+    if (!firebaseUser) return;
+    try {
+      const created = await createFirestoreTemplate(firebaseUser.uid, {
+        title: tpl.title,
+        category: tpl.category,
+        referenceCode: tpl.referenceCode,
+        description: tpl.description,
+        body: tpl.body,
+        fields: tpl.fields,
+        optionalClauses: tpl.optionalClauses,
+      });
+      setCloudTemplates((prev) => [created, ...prev]);
+      setLocalTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+      notify('Modèle standard enregistré sur JuriAct Cloud.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde sur JuriAct.');
+    }
+  };
+
+  const handleDeleteCloudTemplate = async (id: string) => {
+    if (!firebaseUser) return;
+    try {
+      await deleteFirestoreTemplate(firebaseUser.uid, id);
+      setCloudTemplates((prev) => prev.filter((t) => t.id !== id));
+      notify('Modèle supprimé de JuriAct Cloud.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erreur lors de la suppression.');
+    }
+  };
+
+  const handleInstantiateActFromBuilder = async (
+    tpl: FirestoreTemplate,
+    values: Record<string, string>,
+    enabledClauses: string[],
+    renderedContent: string
+  ) => {
+    const num = String((firebaseUser ? cloudActs.length : localActs.length) + 1).padStart(3, '0');
+    const partyGuess =
+      values.demandeur_nom && values.defendeur_nom
+        ? `${values.demandeur_nom} c/ ${values.defendeur_nom}`
+        : values.demandeur_nom || values.client || values.requerant || 'Parties à renseigner';
+
+    if (firebaseUser) {
+      try {
+        const created = await createFirestoreAct(firebaseUser.uid, {
+          templateId: tpl.id,
+          templateTitle: tpl.title,
+          title: tpl.title,
+          reference: `${tpl.referenceCode}-${num}`,
+          category: tpl.category,
+          partySummary: partyGuess,
+          status: 'draft',
+          values,
+          enabledClauses,
+          customContent: renderedContent,
+          isCustomContent: true,
+        });
+        setCloudActs((prev) => [created, ...prev]);
+        setSelectedActId(created.id);
+        setSection('acts');
+        setActViewMode('preview');
+        notify('Acte généré depuis le modèle standard et enregistré sur JuriAct.');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Erreur lors de la création.');
+      }
+      return;
+    }
+
+    const created: LegalAct = {
+      id: `act-${Date.now()}`,
+      reference: `${tpl.referenceCode}-${num}`,
+      title: tpl.title,
+      category: tpl.category,
+      client: partyGuess,
+      caseRef: `Modèle ${tpl.referenceCode}`,
+      status: 'Brouillon',
+      updatedAt: todayIso,
+      content: renderedContent,
+    };
+    setLocalActs((prev) => [created, ...prev]);
+    setSelectedActId(created.id);
+    setSection('acts');
+    setActViewMode('preview');
+    notify('Acte généré depuis le modèle standard.');
+  };
+
   const sectionLabels: Record<Section, string> = {
     dashboard: 'Tableau de bord',
     acts: 'Actes juridiques',
+    builder: 'Construction de modèles',
     contracts: 'Rédaction de contrats',
     cases: 'Dossiers clients',
     settings: 'Compte, Sauvegarde & App',
@@ -1015,6 +1134,12 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const navItems: Array<{ id: Section; label: string; icon: React.ReactNode; count?: number }> = [
     { id: 'dashboard', label: 'Tableau de bord', icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: 'acts', label: 'Actes juridiques', icon: <FileText className="h-4 w-4" />, count: displayedActs.length },
+    {
+      id: 'builder',
+      label: 'Construction',
+      icon: <Layers className="h-4 w-4" />,
+      count: localTemplates.length + cloudTemplates.length,
+    },
     { id: 'contracts', label: 'Contrats', icon: <FileSignature className="h-4 w-4" />, count: contracts.length },
     { id: 'cases', label: 'Dossiers clients', icon: <FolderOpen className="h-4 w-4" />, count: cases.length },
     { id: 'settings', label: 'Compte & Sauvegarde', icon: <Smartphone className="h-4 w-4" /> },
@@ -1023,6 +1148,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const primaryCreateAction = () => {
     if (section === 'contracts') return { label: 'Nouveau contrat', onClick: handleCreateContract };
     if (section === 'cases') return { label: 'Nouveau dossier', onClick: handleCreateCase };
+    if (section === 'builder') return { label: 'Actes sources', onClick: () => setSection('acts') };
     return { label: 'Nouvel acte', onClick: () => handleCreateAct() };
   };
 
@@ -1388,10 +1514,10 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                 <div className="p-5">
                   <div className="text-xs font-medium text-slate-500">Modèles & Clauses</div>
                   <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
-                    {cloudTemplates.length + availableClauses.length}
+                    {localTemplates.length + cloudTemplates.length + availableClauses.length}
                   </div>
                   <div className="text-xs text-slate-500 mt-1">
-                    {cloudTemplates.length} modèle(s) personnalisés
+                    {localTemplates.length + cloudTemplates.length} modèle(s) standards
                   </div>
                 </div>
                 <div className="p-5">
@@ -2376,6 +2502,24 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                 )}
               </div>
             </div>
+          )}
+
+          {/* SECTION 2B: CONSTRUCTION DE MODÈLES STANDARDS */}
+          {section === 'builder' && (
+            <TemplateBuilderSection
+              availableActs={displayedActs}
+              availableClauses={availableClauses}
+              localTemplates={localTemplates}
+              cloudTemplates={cloudTemplates}
+              isSignedIn={Boolean(firebaseUser)}
+              onAddLocalTemplate={handleAddLocalTemplate}
+              onUpdateLocalTemplate={handleUpdateLocalTemplate}
+              onDeleteLocalTemplate={handleDeleteLocalTemplate}
+              onSaveTemplateToCloud={handleSaveTemplateToCloud}
+              onDeleteCloudTemplate={handleDeleteCloudTemplate}
+              onInstantiateAct={handleInstantiateActFromBuilder}
+              onNotify={notify}
+            />
           )}
 
           {/* SECTION 5: COMPTE, SAUVEGARDE & INSTALLATION */}
