@@ -1086,19 +1086,29 @@ registerRoute(
               <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl text-center space-y-4 flex flex-col justify-between">
                 <div>
                   <h3 className="font-semibold text-base text-white mb-1">Installer sur votre Téléphone</h3>
-                  <p className="text-xs text-slate-400">Scannez ce QR Code avec l'appareil photo de votre smartphone pour tester l'installation.</p>
+                  <p className="text-xs text-slate-400">Scannez ce QR Code avec l'appareil photo de votre smartphone pour ouvrir l'application.</p>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl inline-block mx-auto shadow-inner">
-                  <div className="h-44 w-44 bg-slate-900 rounded-xl flex flex-col items-center justify-center text-white p-4 text-center space-y-2">
-                    <QrCode className="h-16 w-16 text-blue-400" />
-                    <span className="text-[10px] text-slate-300 font-mono">App PWA prête</span>
+                <div className="bg-white p-3 rounded-2xl inline-block mx-auto shadow-xl border-2 border-blue-500/30">
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
+                      typeof window !== 'undefined' && window.location.origin.includes('github.io')
+                        ? window.location.href
+                        : 'https://kiyou888-bit.github.io/JurisActe-PWA/'
+                    )}`}
+                    alt="QR Code JurisActe PWA"
+                    className="h-44 w-44 rounded-lg block mx-auto"
+                  />
+                </div>
+
+                <div className="pt-1 space-y-1">
+                  <div className="text-[11px] font-mono text-emerald-400 break-all bg-slate-950 p-2 rounded-lg border border-slate-800">
+                    {typeof window !== 'undefined' && window.location.origin.includes('github.io')
+                      ? window.location.href
+                      : 'https://kiyou888-bit.github.io/JurisActe-PWA/'}
                   </div>
-                </div>
-
-                <div className="pt-2">
-                  <span className="text-[11px] text-slate-400 block">
-                    URL de l'application prête pour le déploiement sur le cloud.
+                  <span className="text-[11px] text-slate-400 block pt-1">
+                    📱 Ouvrez l'appareil photo de votre iPhone ou Android, visez le QR Code et touchez le lien qui s'affiche !
                   </span>
                 </div>
               </div>
