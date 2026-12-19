@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { Check, ChevronRight, ChevronLeft, X, Sparkles, Plus, Copy } from 'lucide-react';
+import { Check, ChevronRight, ChevronLeft, X, Sparkles, Plus, Copy, Download, FileText } from 'lucide-react';
 import { CLAUSE_STAGES, ClauseStage } from '../data/legalDefaults';
+import { downloadWordDocument } from '../utils/wordExport';
 
 interface StepWizardModalProps {
   isOpen: boolean;
   onClose?: () => void;
-  act?: { id: string; title: string; client: string; content: string } | null;
+  act?: { id: string; title: string; reference?: string; category?: string; client: string; content: string } | null;
   availableClauses: Array<{ id: string; title: string; stage?: ClauseStage; text: string }>;
-  onSave: (newContent: string) => void;
+  onSave: (newContent: string, options?: { downloadedWord?: boolean }) => void;
 }
 
 export function StepWizardModal({
@@ -20,6 +21,7 @@ export function StepWizardModal({
   const [stepIdx, setStepIdx] = useState(0);
   const [draftContent, setDraftContent] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isExportingWord, setIsExportingWord] = useState(false);
 
   useEffect(() => {
     if (act) {
@@ -55,6 +57,22 @@ export function StepWizardModal({
     } else {
       const modal = document.getElementById('wizard-modal');
       if (modal) modal.style.display = 'none';
+    }
+  };
+
+  const handleExportWord = async () => {
+    setIsExportingWord(true);
+    try {
+      await downloadWordDocument({
+        title: act?.title || 'Acte juridique',
+        reference: act?.reference,
+        category: act?.category,
+        client: act?.client,
+        content: draftContent,
+        lineSpacing: 1.15,
+      });
+    } finally {
+      setIsExportingWord(false);
     }
   };
 
@@ -189,43 +207,73 @@ export function StepWizardModal({
         </div>
 
         {/* Footer Navigation */}
-        <div className="px-6 py-4 border-t border-slate-200 bg-[#f8fafc] flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-4 border-t border-slate-200 bg-[#f8fafc] flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             disabled={stepIdx === 0}
             onClick={() => setStepIdx((prev) => Math.max(0, prev - 1))}
-            className="border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-2xs"
+            className="border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-2xs whitespace-nowrap"
           >
             <ChevronLeft className="h-4 w-4" />
-            <span>Étape précédente</span>
+            <span>Précédent</span>
           </button>
 
-          <div className="text-xs font-medium text-slate-500 hidden sm:block">
-            Étape {stepIdx + 1} / {stages.length} : {currentStage}
+          <div className="text-[11px] font-medium text-slate-500 hidden md:flex items-center gap-1.5">
+            <FileText className="h-3.5 w-3.5 text-[#1e3a8a]" />
+            <span>Sortie Word (.docx) · Justifié · Interligne 1,15</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {stepIdx < stages.length - 1 ? (
-              <button
-                type="button"
-                onClick={() => setStepIdx((prev) => Math.min(stages.length - 1, prev + 1))}
-                className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
-              >
-                <span>Étape suivante</span>
-                <ChevronRight className="h-4 w-4" />
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={isExportingWord || !draftContent.trim()}
+                  onClick={async () => {
+                    await handleExportWord();
+                  }}
+                  className="border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-[#1e3a8a] px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                  title="Télécharger dès maintenant en Word (.docx) justifié, interligne 1,15"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{isExportingWord ? 'Export...' : 'Word (.docx)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStepIdx((prev) => Math.min(stages.length - 1, prev + 1))}
+                  className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
+                >
+                  <span>Étape suivante</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </>
             ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  onSave(draftContent);
-                  handleCloseModal();
-                }}
-                className="bg-emerald-700 hover:bg-emerald-800 text-white px-5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
-              >
-                <Check className="h-4 w-4" />
-                <span>Enregistrer & Finaliser</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSave(draftContent, { downloadedWord: false });
+                    handleCloseModal();
+                  }}
+                  className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Enregistrer</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isExportingWord}
+                  onClick={async () => {
+                    await handleExportWord();
+                    onSave(draftContent, { downloadedWord: true });
+                    handleCloseModal();
+                  }}
+                  className="bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>{isExportingWord ? 'Génération...' : 'Finaliser & Word (.docx)'}</span>
+                </button>
+              </>
             )}
           </div>
         </div>

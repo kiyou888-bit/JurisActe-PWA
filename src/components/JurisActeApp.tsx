@@ -49,7 +49,7 @@ import {
   LegalAct,
   LegalContract
 } from '../data/legalDefaults';
-import { useOnlineStatus, usePWAInstall } from '../hooks/usePWA';
+import { useOnlineStatus, usePWAInstall, forceUpdateOfflineCache } from '../hooks/usePWA';
 import { auth, googleProvider } from '../firebase';
 import {
   createFirestoreAct,
@@ -76,6 +76,7 @@ import {
 import TemplateBuilderSection, { StandardTemplate } from './TemplateBuilderSection';
 import { StepWizardModal } from './StepWizardModal';
 import UserGuideSection from './UserGuideSection';
+import { downloadWordDocument } from '../utils/wordExport';
 
 type Section = 'dashboard' | 'acts' | 'builder' | 'contracts' | 'cases' | 'settings' | 'guide';
 
@@ -172,7 +173,26 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [dirtyCloudIds, setDirtyCloudIds] = useState<Record<string, boolean>>({});
   const [savingActId, setSavingActId] = useState<string | null>(null);
 
-  const [section, setSection] = useState<Section>('dashboard');
+  const [section, setSection] = useState<Section>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const requested = params.get('section');
+      if (
+        requested === 'guide' ||
+        requested === 'acts' ||
+        requested === 'builder' ||
+        requested === 'contracts' ||
+        requested === 'cases' ||
+        requested === 'settings'
+      ) {
+        return requested as Section;
+      }
+      if (params.get('guide') === '1' || window.location.hash === '#guide') {
+        return 'guide';
+      }
+    }
+    return 'dashboard';
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'Tous' | DocumentStatus>('Tous');
   const [categoryFilter, setCategoryFilter] = useState<string>('Toutes');
@@ -207,6 +227,19 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [actClauseStage, setActClauseStage] = useState<'Toutes' | ClauseStage>('Toutes');
   const [isImportingMd, setIsImportingMd] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
+  const [isUpdatingOffline, setIsUpdatingOffline] = useState(false);
+
+  const handleUpdateOfflineApp = async () => {
+    setIsUpdatingOffline(true);
+    try {
+      const res = await forceUpdateOfflineCache();
+      notify(res.message);
+    } catch {
+      notify('Erreur lors de la mise à jour hors-ligne.');
+    } finally {
+      setIsUpdatingOffline(false);
+    }
+  };
 
   const fileImportRef = useRef<HTMLInputElement>(null);
   const mdImportRef = useRef<HTMLInputElement>(null);
@@ -1158,6 +1191,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
   const navItems: Array<{ id: Section; label: string; icon: React.ReactNode; count?: number }> = [
     { id: 'dashboard', label: 'Tableau de bord', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'guide', label: "Notice d'utilisation", icon: <BookOpen className="h-4 w-4 text-[#1e3a8a]" /> },
     { id: 'acts', label: 'Actes juridiques', icon: <FileText className="h-4 w-4" />, count: displayedActs.length },
     {
       id: 'builder',
@@ -1167,7 +1201,6 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     },
     { id: 'contracts', label: 'Contrats', icon: <FileSignature className="h-4 w-4" />, count: contracts.length },
     { id: 'cases', label: 'Dossiers clients', icon: <FolderOpen className="h-4 w-4" />, count: cases.length },
-    { id: 'guide', label: "Notice pas à pas", icon: <BookOpen className="h-4 w-4" /> },
     { id: 'settings', label: 'Compte & Sauvegarde', icon: <Smartphone className="h-4 w-4" /> },
   ];
 
@@ -1245,6 +1278,15 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     {item.icon}
                     <span>{item.label}</span>
                   </span>
+                  {item.id === 'guide' && (
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                        active ? 'bg-white text-[#1e3a8a]' : 'bg-blue-100 text-[#1e3a8a]'
+                      }`}
+                    >
+                      Guide
+                    </span>
+                  )}
                   {typeof item.count === 'number' && (
                     <span
                       className={`text-xs font-mono tabular-nums ${
@@ -1376,15 +1418,18 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
             <button
               type="button"
               onClick={() => setSection('guide')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 border shadow-xs ${
                 section === 'guide'
-                  ? 'bg-blue-50 border-blue-200 text-[#1e3a8a]'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  ? 'bg-[#1e3a8a] border-[#1e3a8a] text-white'
+                  : 'bg-blue-50 hover:bg-blue-100 border-blue-300 text-[#1e3a8a]'
               }`}
               title="Consulter la notice d'utilisation pas à pas"
             >
-              <BookOpen className="h-4 w-4 text-[#1e3a8a]" />
-              <span className="hidden sm:inline">Notice pas à pas</span>
+              <BookOpen className="h-4 w-4 shrink-0" />
+              <span>Notice pas à pas</span>
+              <span className="bg-amber-400 text-slate-900 text-[10px] font-extrabold px-1.5 py-0.5 rounded shadow-2xs">
+                Aide
+              </span>
             </button>
 
             <button
@@ -1412,6 +1457,22 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
           </div>
         </div>
 
+        {/* Mobile Quick Notice Link */}
+        <div className="no-print lg:hidden px-4 py-2 bg-gradient-to-r from-blue-50 to-indigo-50 border-b border-blue-200 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#1e3a8a] truncate">
+            <BookOpen className="h-4 w-4 shrink-0 text-[#1e3a8a]" />
+            <span className="truncate">Notice & Guide pas à pas</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSection('guide')}
+            className="px-3 py-1 rounded-md bg-[#1e3a8a] hover:bg-[#152a65] text-white text-xs font-bold whitespace-nowrap shrink-0 shadow-xs flex items-center gap-1"
+          >
+            <span>Ouvrir</span>
+            <ArrowRight className="h-3 w-3" />
+          </button>
+        </div>
+
         {/* Shared Multi-file .md / .zip Input */}
         <input
           ref={mdImportRef}
@@ -1424,6 +1485,41 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
         {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+          {/* Global Notice Callout Banner (visible whenever not on the guide page) */}
+          {section !== 'guide' && (
+            <div className="no-print bg-gradient-to-r from-[#1e3a8a] via-[#1d4ed8] to-[#2563eb] text-white rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg border border-blue-400/30">
+              <div className="flex items-start sm:items-center gap-3.5">
+                <div className="h-11 w-11 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0 shadow-inner">
+                  <BookOpen className="h-6 w-6 text-white" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm sm:text-base font-bold tracking-tight">
+                      Notice d’utilisation pas à pas & Guide Pratique
+                    </span>
+                    <span className="bg-amber-400 text-slate-900 font-extrabold text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full shadow-2xs">
+                      Guide
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-blue-100 mt-1 leading-relaxed">
+                    Découvrez comment rechercher parmi les <strong>487 actes sources</strong>, exploiter les <strong>490 modèles standards anonymisés</strong> entre crochets ou rédiger avec l’assistant en 8 étapes.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSection('guide')}
+                  className="w-full md:w-auto px-5 py-2.5 rounded-xl bg-white text-[#1e3a8a] hover:bg-blue-50 font-bold text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <BookOpen className="h-4 w-4" />
+                  <span>Consulter la Notice d'utilisation</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Auth Error Banner */}
           {authError && (
             <div className="no-print bg-red-50 border border-red-200 text-red-900 rounded-xl p-4 text-xs flex items-start justify-between gap-4">
@@ -1595,12 +1691,23 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     {cases.filter((c) => c.status === 'Actif').length} en cours
                   </div>
                 </div>
-                <div className="p-5">
-                  <div className="text-xs font-medium text-slate-500">Mode de stockage</div>
-                  <div className="text-2xl font-bold text-emerald-700 mt-1">
-                    {firebaseUser ? 'Sync Cloud' : 'Local'}
+                <div className="p-5 flex flex-col justify-between">
+                  <div>
+                    <div className="text-xs font-medium text-slate-500">Mode de stockage</div>
+                    <div className="text-2xl font-bold text-emerald-700 mt-1">
+                      {firebaseUser ? 'Sync Cloud' : 'Local'}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1">Cache hors-ligne v5 actif</div>
                   </div>
-                  <div className="text-xs text-slate-500 mt-1">Cache hors-ligne actif</div>
+                  <button
+                    type="button"
+                    onClick={handleUpdateOfflineApp}
+                    disabled={isUpdatingOffline}
+                    className="mt-2 text-[11px] font-semibold text-[#1e3a8a] hover:underline inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${isUpdatingOffline ? 'animate-spin' : ''}`} />
+                    <span>{isUpdatingOffline ? 'Mise à jour...' : 'Actualiser le cache'}</span>
+                  </button>
                 </div>
               </div>
 
@@ -1976,6 +2083,25 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                           </button>
                           <button
                             type="button"
+                            onClick={async () => {
+                              await downloadWordDocument({
+                                title: selectedAct.title,
+                                reference: selectedAct.reference,
+                                category: selectedAct.category,
+                                client: selectedAct.client,
+                                content: selectedAct.content,
+                                lineSpacing: 1.15,
+                              });
+                              notify('Acte téléchargé en Word (.docx) justifié, interligne 1,15.');
+                            }}
+                            className="border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#1e3a8a] px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                            title="Télécharger en Word (.docx) justifié, interligne 1,15"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            <span>Word (.docx)</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() =>
                               downloadTextFile(
                                 `${selectedAct.reference.toLowerCase()}.md`,
@@ -2094,29 +2220,37 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => {
+                                  onClick={async () => {
                                     const match = compiledActs.find((a) =>
                                       a.title.toLowerCase().includes(selectedAct.title.toLowerCase().slice(0, 10))
                                     ) || compiledActs[0];
-                                    if (!match) return;
                                     let merged = selectedAct.content;
-                                    if (!merged.includes('PAR CES MOTIFS')) {
+                                    if (match && !merged.includes('PAR CES MOTIFS')) {
                                       const motifIdx = match.content.search(/PAR CES MOTIFS/i);
                                       if (motifIdx !== -1) {
                                         merged = `${merged.trimEnd()}\n\n---\n${match.content.slice(motifIdx)}`;
                                       }
                                     }
                                     handleEditActField(selectedAct.id, { content: merged });
-                                    notify('Dispositif et formules prédictifs insérés. Conservez ou adaptez au besoin.');
+                                    await downloadWordDocument({
+                                      title: selectedAct.title,
+                                      reference: selectedAct.reference,
+                                      category: selectedAct.category,
+                                      client: selectedAct.client,
+                                      content: merged,
+                                      lineSpacing: 1.15,
+                                    });
+                                    notify('Préremplissage prédictif appliqué et Word (.docx) justifié 1,15 téléchargé.');
                                   }}
-                                  className="border border-blue-300 bg-white hover:bg-blue-50 text-[#1e3a8a] px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap"
+                                  className="border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
                                 >
-                                  Préremplir auto
+                                  <Download className="h-3.5 w-3.5" />
+                                  <span>Préremplir & Word (.docx)</span>
                                 </button>
                               </div>
                             </div>
                             <p className="text-[11px] text-slate-600 leading-relaxed">
-                              Remplissez votre acte étape par étape (En-tête → Parties → Faits → Moyens → Dispositif → Bordereau). Vous pouvez effacer, copier-coller ou conserver en l’état.
+                              Remplissez étape par étape (En-tête → Parties → Faits → Moyens → Dispositif → Bordereau) ou utilisez le préremplissage prédictif pour télécharger un document <strong>Word (.docx) justifié, interligne 1,15</strong>.
                             </p>
                           </div>
 
@@ -2167,17 +2301,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                         </div>
                       )}
 
-                      {/* Step-by-Step Wizard Modal */}
-                      <StepWizardModal
-                        isOpen={isWizardOpen}
-                        onClose={() => setIsWizardOpen(false)}
-                        act={selectedAct}
-                        availableClauses={availableClauses}
-                        onSave={(newContent) => {
-                          handleEditActField(selectedAct.id, { content: newContent });
-                          notify('Acte mis à jour via l’assistant pas à pas.');
-                        }}
-                      />
+                      {/* Step-by-Step Wizard Modal is mounted globally at bottom of JurisActeApp */}
 
                       <div>
                         <label className="no-print block text-xs font-medium text-slate-600 mb-1">
@@ -2762,6 +2886,16 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       Voir la procédure d’installation mobile
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={handleUpdateOfflineApp}
+                    disabled={isUpdatingOffline}
+                    className="border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1e3a8a] px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${isUpdatingOffline ? 'animate-spin' : ''}`} />
+                    <span>{isUpdatingOffline ? 'Mise à jour...' : 'Actualiser le cache hors-ligne (v5)'}</span>
+                  </button>
                 </div>
 
                 <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center gap-5">
@@ -2984,6 +3118,41 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
             </button>
           </div>
         </div>
+      )}
+
+      {/* Global Step-by-Step Wizard Modal */}
+      <StepWizardModal
+        isOpen={isWizardOpen}
+        onClose={() => setIsWizardOpen(false)}
+        act={selectedAct || displayedActs[0] || null}
+        availableClauses={availableClauses}
+        onSave={(newContent, options) => {
+          const targetAct = selectedAct || displayedActs[0];
+          if (targetAct) {
+            handleEditActField(targetAct.id, { content: newContent });
+          }
+          notify(
+            options?.downloadedWord
+              ? 'Acte enregistré et téléchargé en Word (.docx) justifié, interligne 1,15.'
+              : 'Acte mis à jour via l’assistant pas à pas.'
+          );
+        }}
+      />
+
+      {/* Floating Notice Launcher (Omnipresent on all pages) */}
+      {section !== 'guide' && (
+        <button
+          type="button"
+          onClick={() => setSection('guide')}
+          className="no-print fixed bottom-6 right-6 z-40 bg-[#1e3a8a] hover:bg-[#152a65] text-white px-4 py-3 rounded-full shadow-2xl flex items-center gap-2.5 border-2 border-white text-xs font-bold transition-all hover:scale-105 active:scale-95 cursor-pointer"
+          title="Ouvrir la Notice d’utilisation pas à pas"
+        >
+          <BookOpen className="h-4 w-4 text-blue-200" />
+          <span>Notice d’utilisation</span>
+          <span className="bg-amber-400 text-slate-900 text-[10px] font-extrabold px-1.5 py-0.5 rounded-full">
+            ?
+          </span>
+        </button>
       )}
     </div>
   );

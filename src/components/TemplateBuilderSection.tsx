@@ -34,6 +34,7 @@ import {
   normalizeCategory,
 } from '../services/juriactFirestore';
 import { MarkdownActPreview } from '../utils/markdownActs';
+import { downloadWordDocument } from '../utils/wordExport';
 
 export interface SourceActItem {
   id: string;
@@ -1590,7 +1591,26 @@ export default function TemplateBuilderSection({
                       <span className="text-xs font-semibold text-slate-800">
                         Document généré en direct
                       </span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await downloadWordDocument({
+                              title: activeTemplate.title,
+                              reference: activeTemplate.referenceCode,
+                              category: activeTemplate.category,
+                              content: renderedPreview,
+                              filename: `${slugifyFilename(activeTemplate.title)}-genere`,
+                              lineSpacing: 1.15,
+                            });
+                            onNotify('Document téléchargé en Word (.docx) justifié, interligne 1,15.');
+                          }}
+                          className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                          title="Télécharger au format Microsoft Word (.docx) justifié, interligne 1,15"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          <span>Word (.docx · Justifié 1,15)</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -1600,7 +1620,7 @@ export default function TemplateBuilderSection({
                               'text/markdown;charset=utf-8'
                             )
                           }
-                          className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5"
+                          className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>Télécharger acte (.md)</span>
@@ -1614,7 +1634,7 @@ export default function TemplateBuilderSection({
                               'text/plain;charset=utf-8'
                             )
                           }
-                          className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5"
+                          className="border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
                         >
                           <FileText className="h-3.5 w-3.5" />
                           <span>Télécharger (.txt)</span>
