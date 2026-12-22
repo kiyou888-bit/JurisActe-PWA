@@ -23,6 +23,7 @@ export const JURIACT_CATEGORIES = [
   'Administratif & Foncier',
   'Social & Travail',
   'Cassation & Mémoires',
+  'Sociétés commerciales & GIE (OHADA)',
   'Contrats & Autre',
 ] as const;
 
@@ -113,6 +114,29 @@ export function normalizeCategory(cat: string): JuriActCategory {
   return 'Contrats & Autre';
 }
 
+export function replacePlaceholderNth(
+  source: string,
+  placeholder: string,
+  replacement: string,
+  occurrenceIndex: number | null
+): string {
+  if (!placeholder || !source.includes(placeholder)) return source;
+  if (occurrenceIndex === null) {
+    return source.split(placeholder).join(replacement);
+  }
+  let count = 0;
+  let searchFrom = 0;
+  while (true) {
+    const idx = source.indexOf(placeholder, searchFrom);
+    if (idx === -1) return source;
+    if (count === occurrenceIndex) {
+      return source.slice(0, idx) + replacement + source.slice(idx + placeholder.length);
+    }
+    count++;
+    searchFrom = idx + placeholder.length;
+  }
+}
+
 export function renderActText(act: FirestoreAct, templates: FirestoreTemplate[]): string {
   if (act.isCustomContent && act.customContent) {
     return act.customContent;
@@ -126,8 +150,34 @@ export function renderActText(act: FirestoreAct, templates: FirestoreTemplate[])
   }
 
   let output = tpl.body;
+  const placeholderCounts = new Map<string, number>();
+  for (const field of tpl.fields || []) {
+    if (field.placeholder && field.placeholder.startsWith('[') && field.placeholder.endsWith(']')) {
+      placeholderCounts.set(field.placeholder, (placeholderCounts.get(field.placeholder) || 0) + 1);
+    }
+  }
+  const seenPlaceholderIdx = new Map<string, number>();
+
+  for (const field of tpl.fields || []) {
+    const val = (act.values?.[field.key] || '').trim();
+    output = output.split(`{{${field.key}}}`).join(val || `[${field.label}]`);
+    if (field.placeholder && field.placeholder.startsWith('[') && field.placeholder.endsWith(']')) {
+      const idx = seenPlaceholderIdx.get(field.placeholder) || 0;
+      seenPlaceholderIdx.set(field.placeholder, idx + 1);
+      if (val) {
+        const totalForPlaceholder = placeholderCounts.get(field.placeholder) || 1;
+        output = replacePlaceholderNth(
+          output,
+          field.placeholder,
+          val,
+          totalForPlaceholder > 1 ? idx : null
+        );
+      }
+    }
+  }
+
   for (const [k, v] of Object.entries(act.values || {})) {
-    const safeVal = v || `[${k}]`;
+    const safeVal = (v || '').trim() || `[${k}]`;
     output = output.split(`{{${k}}}`).join(safeVal);
   }
   output = output.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, '[$1]');
@@ -142,7 +192,7 @@ export function renderActText(act: FirestoreAct, templates: FirestoreTemplate[])
         .map((c) => {
           let clauseBody = c.body;
           for (const [k, v] of Object.entries(act.values || {})) {
-            clauseBody = clauseBody.split(`{{${k}}}`).join(v || `[${k}]`);
+            clauseBody = clauseBody.split(`{{${k}}}`).join((v || '').trim() || `[${k}]`);
           }
           return `${c.title}\n${clauseBody}`;
         })

@@ -1,37 +1,45 @@
 /**
- * Service Worker for JurisActe Legal Suite (Version v5)
- * - Complete offline resilience for 487 procedural acts and 490 anonymized standard models.
- * - Stale-While-Revalidate for offline datasets so lawyers always have instant access in courtroom.
+ * Service Worker for JurisActe Legal Suite (Version v8)
+ * - Complete offline resilience for 487 procedural acts, 490 anonymized standard models, and 460 OHADA corporate templates.
+ * - Stale-While-Revalidate for offline JSON datasets with safe offline fallback.
  * - Network-first with cached index.html fallback for navigation.
+ * - Explicit UPDATE_CACHE message support for runtime JS/CSS bundle & dataset refresh.
  */
 
-const CACHE_NAME = 'jurisacte-pwa-v5';
+const CACHE_NAME = 'jurisacte-pwa-v8';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './favicon.ico',
   './data/compiled-acts.json',
   './data/standard-templates-490.json',
+  './data/ohada-societes-templates.json',
   './pwa-192x192.png',
   './pwa-512x512.png',
   './pwa-maskable-512x512.png'
 ];
 
+async function cacheUrls(urls, cacheMode = 'no-cache') {
+  const cache = await caches.open(CACHE_NAME);
+  const uniqueUrls = Array.from(new Set(urls.filter(Boolean)));
+  const results = await Promise.allSettled(
+    uniqueUrls.map(async (asset) => {
+      const res = await fetch(asset, { cache: cacheMode });
+      if (res && res.ok) {
+        await cache.put(asset, res.clone());
+        return true;
+      }
+      return false;
+    })
+  );
+  return results;
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => {
-        return Promise.allSettled(
-          CORE_ASSETS.map((asset) =>
-            fetch(asset, { cache: 'no-cache' }).then((res) => {
-              if (res.ok) return cache.put(asset, res);
-            })
-          )
-        );
-      })
-      .then(() => self.skipWaiting())
+    cacheUrls(CORE_ASSETS, 'no-cache').then(() => self.skipWaiting())
   );
 });
 
@@ -47,8 +55,33 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data && (event.data.type === 'SKIP_WAITING' || event.data.type === 'UPDATE_CACHE')) {
+  const data = event.data;
+  if (!data) return;
+
+  if (data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+
+  if (data.type === 'UPDATE_CACHE') {
+    const extraUrls = Array.isArray(data.urls) ? data.urls : [];
+    event.waitUntil(
+      cacheUrls([...CORE_ASSETS, ...extraUrls], 'reload')
+        .then(() => self.skipWaiting())
+        .then(() => {
+          if (event.ports && event.ports[0]) {
+            event.ports[0].postMessage({ ok: true, cacheName: CACHE_NAME });
+          }
+        })
+        .catch((err) => {
+          if (event.ports && event.ports[0]) {
+            event.ports[0].postMessage({
+              ok: false,
+              error: err && err.message ? err.message : 'Cache update failed',
+            });
+          }
+        })
+    );
   }
 });
 
@@ -56,22 +89,21 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
 
-  // Skip Firebase auth & cloud API calls
+  // External origins: cache Google Fonts only; bypass Firebase/auth/external APIs
   if (url.origin !== self.location.origin) {
-    // Cache Google fonts runtime
     if (url.hostname.includes('fonts.googleapis.com') || url.hostname.includes('fonts.gstatic.com')) {
       event.respondWith(
         caches.match(event.request).then((cached) => {
-          return (
-            cached ||
-            fetch(event.request).then((response) => {
+          if (cached) return cached;
+          return fetch(event.request)
+            .then((response) => {
               if (response && response.status === 200) {
                 const clone = response.clone();
                 caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
               }
               return response;
             })
-          );
+            .catch(() => Response.error());
         })
       );
     }
@@ -80,21 +112,36 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname.includes('/api/')) return;
 
-  // 1. Data JSON (compiled-acts.json & standard-templates-490.json): Stale-While-Revalidate
-  if (url.pathname.endsWith('.json')) {
+  // 1. Data JSON & manifest: Stale-While-Revalidate with safe offline fallback
+  if (url.pathname.endsWith('.json') || url.pathname.endsWith('.webmanifest')) {
     event.respondWith(
-      caches.match(event.request).then((cachedResponse) => {
-        const fetchPromise = fetch(event.request)
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cachedResponse =
+          (await cache.match(event.request)) ||
+          (await caches.match(event.request, { ignoreSearch: true }));
+
+        const networkPromise = fetch(event.request)
           .then((networkResponse) => {
             if (networkResponse && networkResponse.status === 200) {
-              const clone = networkResponse.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+              cache.put(event.request, networkResponse.clone());
             }
             return networkResponse;
           })
-          .catch(() => cachedResponse);
+          .catch(() => null);
 
-        return cachedResponse || fetchPromise;
+        if (cachedResponse) {
+          event.waitUntil(networkPromise);
+          return cachedResponse;
+        }
+
+        const fresh = await networkPromise;
+        if (fresh) return fresh;
+
+        return new Response('[]', {
+          status: 503,
+          statusText: 'Offline cache unavailable',
+          headers: { 'Content-Type': 'application/json' },
+        });
       })
     );
     return;
@@ -102,6 +149,37 @@ self.addEventListener('fetch', (event) => {
 
   // 2. Navigation requests: Network-first, fallback to cached index.html
   if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-cache' })
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            const indexClone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, clone);
+              cache.put('./index.html', indexClone);
+            });
+          }
+          return response;
+        })
+        .catch(async () => {
+          return (
+            (await caches.match(event.request)) ||
+            (await caches.match('./index.html')) ||
+            (await caches.match('./')) ||
+            Response.error()
+          );
+        })
+    );
+    return;
+  }
+
+  // 3. Vite dev-mode unbundled modules: Network-first, fallback to cache offline
+  if (
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.includes('node_modules')
+  ) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
@@ -111,26 +189,24 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => {
-          return caches.match('./index.html').then((fallback) => {
-            return fallback || caches.match('./');
-          });
-        })
+        .catch(async () => (await caches.match(event.request)) || Response.error())
     );
     return;
   }
 
-  // 3. Static Assets: Cache-first, fallback to Network
+  // 4. Production hashed static assets & icons: Cache-first, fallback to Network
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
-      return fetch(event.request).then((response) => {
-        if (response && response.status === 200) {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return response;
-      });
+      return fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return response;
+        })
+        .catch(() => Response.error());
     })
   );
 });

@@ -49,7 +49,15 @@ import {
   LegalAct,
   LegalContract
 } from '../data/legalDefaults';
-import { useOnlineStatus, usePWAInstall, forceUpdateOfflineCache } from '../hooks/usePWA';
+import {
+  useOnlineStatus,
+  usePWAInstall,
+  forceUpdateOfflineCache,
+  getOfflineCacheStatus,
+  OFFLINE_CACHE_NAME,
+  OFFLINE_CACHE_VERSION,
+  OfflineCacheStatus
+} from '../hooks/usePWA';
 import { auth, googleProvider } from '../firebase';
 import {
   createFirestoreAct,
@@ -92,6 +100,8 @@ const STORAGE_KEYS = {
   compiledOverrides: 'jurisacte_compiled_overrides_v1',
   compiledDeleted: 'jurisacte_compiled_deleted_v1',
   standardTemplates: 'jurisacte_standard_templates_v1',
+  templateOverrides: 'jurisacte_template_overrides_v1',
+  templateDeleted: 'jurisacte_template_deleted_v1',
 };
 
 function loadStored<T>(key: string, fallback: T): T {
@@ -102,6 +112,38 @@ function loadStored<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+async function fetchJsonWithOfflineCache<T>(url: string, fallback: T): Promise<T> {
+  try {
+    const res = await fetch(url);
+    if (res.ok) {
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const clone = res.clone();
+        caches
+          .open(OFFLINE_CACHE_NAME)
+          .then((cache) => cache.put(url, clone))
+          .catch(() => {});
+      }
+      return (await res.json()) as T;
+    }
+  } catch {
+    // Fallback to Cache Storage when offline
+  }
+
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cached =
+        (await caches.match(url)) ||
+        (await (await caches.open(OFFLINE_CACHE_NAME)).match(url));
+      if (cached && cached.ok) {
+        return (await cached.json()) as T;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+  }
+  return fallback;
 }
 
 function formatDateFr(iso: string): string {
@@ -211,8 +253,17 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     loadStored(STORAGE_KEYS.compiledDeleted, [])
   );
   const [localActs, setLocalActs] = useState<LegalAct[]>(() => loadStored(STORAGE_KEYS.acts, INITIAL_ACTS));
-  const [localTemplates, setLocalTemplates] = useState<StandardTemplate[]>(() =>
-    loadStored(STORAGE_KEYS.standardTemplates, [])
+  const [systemTemplates, setSystemTemplates] = useState<StandardTemplate[]>([]);
+  const [customLocalTemplates, setCustomLocalTemplates] = useState<StandardTemplate[]>(() =>
+    loadStored<StandardTemplate[]>(STORAGE_KEYS.standardTemplates, []).filter(
+      (t) => t.ownerId !== 'system' && !t.id.startsWith('std_gen_') && !t.id.startsWith('ohada_soc_')
+    )
+  );
+  const [templateOverrides, setTemplateOverrides] = useState<Record<string, Partial<StandardTemplate>>>(() =>
+    loadStored(STORAGE_KEYS.templateOverrides, {})
+  );
+  const [deletedTemplateIds, setDeletedTemplateIds] = useState<string[]>(() =>
+    loadStored(STORAGE_KEYS.templateDeleted, [])
   );
   const [contracts, setContracts] = useState<LegalContract[]>(() =>
     loadStored(STORAGE_KEYS.contracts, INITIAL_CONTRACTS)
@@ -228,11 +279,37 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [isImportingMd, setIsImportingMd] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [isUpdatingOffline, setIsUpdatingOffline] = useState(false);
+  const [offlineCacheStatus, setOfflineCacheStatus] = useState<OfflineCacheStatus | null>(null);
+
+  const loadOfflineDatasets = async () => {
+    setIsLoadingCompiled(true);
+    try {
+      const [compiledData, stdItems, ohadaItems] = await Promise.all([
+        fetchJsonWithOfflineCache<CompiledLibraryAct[]>('./data/compiled-acts.json', []),
+        fetchJsonWithOfflineCache<StandardTemplate[]>('./data/standard-templates-490.json', []),
+        fetchJsonWithOfflineCache<StandardTemplate[]>('./data/ohada-societes-templates.json', []),
+      ]);
+      if (Array.isArray(compiledData)) {
+        setCompiledActs(compiledData);
+      }
+      setSystemTemplates([
+        ...(Array.isArray(stdItems) ? stdItems : []),
+        ...(Array.isArray(ohadaItems) ? ohadaItems : []),
+      ]);
+    } finally {
+      setIsLoadingCompiled(false);
+      getOfflineCacheStatus().then(setOfflineCacheStatus).catch(() => {});
+    }
+  };
 
   const handleUpdateOfflineApp = async () => {
     setIsUpdatingOffline(true);
     try {
       const res = await forceUpdateOfflineCache();
+      setOfflineCacheStatus(res.status);
+      if (res.success && (compiledActs.length === 0 || systemTemplates.length === 0)) {
+        await loadOfflineDatasets();
+      }
       notify(res.message);
     } catch {
       notify('Erreur lors de la mise à jour hors-ligne.');
@@ -288,21 +365,51 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     return () => unsub();
   }, []);
 
-  // Load pre-generated 490 anonymized standard templates dataset
+  // Load 487 compiled acts, 490 anonymized standard templates, and 460 OHADA corporate templates (with offline Cache Storage fallback)
   useEffect(() => {
     let cancelled = false;
-    fetch('./data/standard-templates-490.json', { cache: 'no-cache' })
-      .then((res) => (res.ok ? res.json() : []))
-      .then((items: StandardTemplate[]) => {
-        if (!cancelled && Array.isArray(items) && items.length > 0) {
-          setLocalTemplates((prev) => (prev.length === 0 ? items : prev));
+    setIsLoadingCompiled(true);
+    Promise.all([
+      fetchJsonWithOfflineCache<CompiledLibraryAct[]>('./data/compiled-acts.json', []),
+      fetchJsonWithOfflineCache<StandardTemplate[]>('./data/standard-templates-490.json', []),
+      fetchJsonWithOfflineCache<StandardTemplate[]>('./data/ohada-societes-templates.json', []),
+    ])
+      .then(([compiledData, stdItems, ohadaItems]) => {
+        if (cancelled) return;
+        if (Array.isArray(compiledData)) {
+          setCompiledActs(compiledData);
         }
+        setSystemTemplates([
+          ...(Array.isArray(stdItems) ? stdItems : []),
+          ...(Array.isArray(ohadaItems) ? ohadaItems : []),
+        ]);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingCompiled(false);
+          getOfflineCacheStatus().then(setOfflineCacheStatus).catch(() => {});
+        }
+      });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    getOfflineCacheStatus().then(setOfflineCacheStatus).catch(() => {});
+  }, [isOnline]);
+
+  const localTemplates = useMemo(() => {
+    const deletedSet = new Set(deletedTemplateIds);
+    const activeSystem = systemTemplates
+      .filter((t) => !deletedSet.has(t.id))
+      .map((t) => {
+        const ov = templateOverrides[t.id];
+        return ov ? { ...t, ...ov } : t;
+      });
+    return [...customLocalTemplates, ...activeSystem];
+  }, [customLocalTemplates, systemTemplates, templateOverrides, deletedTemplateIds]);
 
   // Persist local workspace data & compiled overrides
   useEffect(() => {
@@ -347,11 +454,27 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.standardTemplates, JSON.stringify(localTemplates));
+      localStorage.setItem(STORAGE_KEYS.standardTemplates, JSON.stringify(customLocalTemplates));
     } catch {
       // Ignore quota errors
     }
-  }, [localTemplates]);
+  }, [customLocalTemplates]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.templateOverrides, JSON.stringify(templateOverrides));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [templateOverrides]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.templateDeleted, JSON.stringify(deletedTemplateIds));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [deletedTemplateIds]);
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
@@ -1078,17 +1201,29 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   }, [customLiveUrl]);
 
   const handleAddLocalTemplate = (tpl: StandardTemplate) => {
-    setLocalTemplates((prev) => [tpl, ...prev]);
+    setCustomLocalTemplates((prev) => [tpl, ...prev]);
   };
 
   const handleUpdateLocalTemplate = (id: string, patch: Partial<StandardTemplate>) => {
-    setLocalTemplates((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, ...patch, updatedAt: new Date().toISOString() } : t))
+    const now = new Date().toISOString();
+    if (systemTemplates.some((t) => t.id === id)) {
+      setTemplateOverrides((prev) => ({
+        ...prev,
+        [id]: { ...prev[id], ...patch, updatedAt: now },
+      }));
+      return;
+    }
+    setCustomLocalTemplates((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, ...patch, updatedAt: now } : t))
     );
   };
 
   const handleDeleteLocalTemplate = (id: string) => {
-    setLocalTemplates((prev) => prev.filter((t) => t.id !== id));
+    if (systemTemplates.some((t) => t.id === id)) {
+      setDeletedTemplateIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    } else {
+      setCustomLocalTemplates((prev) => prev.filter((t) => t.id !== id));
+    }
     notify('Modèle standard supprimé de l’espace local.');
   };
 
@@ -1105,7 +1240,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
         optionalClauses: tpl.optionalClauses,
       });
       setCloudTemplates((prev) => [created, ...prev]);
-      setLocalTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+      if (systemTemplates.some((t) => t.id === tpl.id)) {
+        setDeletedTemplateIds((prev) => (prev.includes(tpl.id) ? prev : [...prev, tpl.id]));
+      } else {
+        setCustomLocalTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+      }
       notify('Modèle standard enregistré sur JuriAct Cloud.');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde sur JuriAct.');
@@ -1133,7 +1272,16 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     const partyGuess =
       values.demandeur_nom && values.defendeur_nom
         ? `${values.demandeur_nom} c/ ${values.defendeur_nom}`
-        : values.demandeur_nom || values.client || values.requerant || 'Parties à renseigner';
+        : values.demandeur_nom ||
+          values.client ||
+          values.requerant ||
+          values.denomination_sociale ||
+          values.denomination ||
+          values.future_denomination_sociale ||
+          values.nom_et_prenoms ||
+          values.nom_prenoms ||
+          values.patronyme ||
+          'Parties à renseigner';
 
     if (firebaseUser) {
       try {
@@ -1386,12 +1534,12 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar Contract */}
-        <header className="no-print h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="no-print h-14 sm:h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 rounded-lg"
+              className="lg:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 rounded-lg shrink-0"
               aria-label="Ouvrir le menu"
             >
               <Menu className="h-5 w-5" />
@@ -1399,11 +1547,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
             <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="text-slate-400 hidden sm:inline">JurisActe</span>
               <span className="text-slate-300 hidden sm:inline">/</span>
-              <h1 className="font-semibold text-slate-900 truncate">{sectionLabels[section]}</h1>
+              <h1 className="font-semibold text-slate-900 truncate text-sm sm:text-base">{sectionLabels[section]}</h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <div className="relative hidden md:block w-64">
               <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -1418,7 +1566,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
             <button
               type="button"
               onClick={() => setSection('guide')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 border shadow-xs ${
+              className={`hidden sm:flex px-3 py-1.5 rounded-lg text-xs font-bold items-center gap-1.5 transition-all whitespace-nowrap shrink-0 border shadow-xs ${
                 section === 'guide'
                   ? 'bg-[#1e3a8a] border-[#1e3a8a] text-white'
                   : 'bg-blue-50 hover:bg-blue-100 border-blue-300 text-[#1e3a8a]'
@@ -1435,10 +1583,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
             <button
               type="button"
               onClick={primaryCta.onClick}
-              className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
-              <Plus className="h-4 w-4" />
-              <span>{primaryCta.label}</span>
+              <Plus className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">{primaryCta.label}</span>
+              <span className="sm:hidden">Nouveau</span>
             </button>
           </div>
         </header>
@@ -1502,7 +1651,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     </span>
                   </div>
                   <p className="text-xs sm:text-sm text-blue-100 mt-1 leading-relaxed">
-                    Découvrez comment rechercher parmi les <strong>487 actes sources</strong>, exploiter les <strong>490 modèles standards anonymisés</strong> entre crochets ou rédiger avec l’assistant en 8 étapes.
+                    Consultez nos <strong>guides pratiques (juridictions, délais &amp; procédures — Cameroun &amp; OHADA)</strong>, recherchez parmi les <strong>487 actes sources</strong>, exploitez les <strong>490 modèles standards</strong> et les <strong>460 formulaires OHADA Sociétés &amp; GIE</strong>, ou rédigez avec l’assistant en 8 étapes.
                   </p>
                 </div>
               </div>
@@ -1646,7 +1795,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       Vous vous sentez perdu ou découvrez l’application ?
                     </h3>
                     <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                      Consultez la <strong>Notice d’utilisation pas à pas</strong> : maîtrisez la recherche parmi les 487 actes, les 490 modèles standards anonymisés avec mentions entre crochets, l’assistant interactif et l’impression judiciaire.
+                      Consultez la <strong>Notice d’utilisation pas à pas</strong> : maîtrisez la recherche parmi les 487 actes, les 490 modèles standards, les 460 formulaires OHADA Sociétés &amp; GIE avec mentions entre crochets, l’assistant interactif et l’impression judiciaire.
                     </p>
                   </div>
                 </div>
@@ -1697,7 +1846,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     <div className="text-2xl font-bold text-emerald-700 mt-1">
                       {firebaseUser ? 'Sync Cloud' : 'Local'}
                     </div>
-                    <div className="text-xs text-slate-500 mt-1">Cache hors-ligne v5 actif</div>
+                    <div className="text-xs text-slate-500 mt-1">
+                      {offlineCacheStatus?.isComplete
+                        ? `Cache hors-ligne ${OFFLINE_CACHE_VERSION} prêt (487 + 490 + 460)`
+                        : `Cache hors-ligne ${OFFLINE_CACHE_VERSION} actif`}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -1706,7 +1859,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     className="mt-2 text-[11px] font-semibold text-[#1e3a8a] hover:underline inline-flex items-center gap-1"
                   >
                     <RefreshCw className={`h-3 w-3 ${isUpdatingOffline ? 'animate-spin' : ''}`} />
-                    <span>{isUpdatingOffline ? 'Mise à jour...' : 'Actualiser le cache'}</span>
+                    <span>{isUpdatingOffline ? 'Mise à jour...' : `Actualiser le cache (${OFFLINE_CACHE_VERSION})`}</span>
                   </button>
                 </div>
               </div>
@@ -2894,9 +3047,58 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     className="border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1e3a8a] px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
                   >
                     <RefreshCw className={`h-4 w-4 ${isUpdatingOffline ? 'animate-spin' : ''}`} />
-                    <span>{isUpdatingOffline ? 'Mise à jour...' : 'Actualiser le cache hors-ligne (v5)'}</span>
+                    <span>
+                      {isUpdatingOffline
+                        ? 'Mise à jour...'
+                        : `Actualiser le cache hors-ligne (${OFFLINE_CACHE_VERSION})`}
+                    </span>
                   </button>
                 </div>
+
+                {offlineCacheStatus && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 text-[11px]">
+                    <div
+                      className={`px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${
+                        offlineCacheStatus.hasCompiledActs
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>487 actes</span>
+                    </div>
+                    <div
+                      className={`px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${
+                        offlineCacheStatus.hasStandardTemplates
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>490 modèles</span>
+                    </div>
+                    <div
+                      className={`px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${
+                        offlineCacheStatus.hasOhadaTemplates
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>460 OHADA</span>
+                    </div>
+                    <div
+                      className={`px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${
+                        offlineCacheStatus.hasAppShell
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Notice & PWA {OFFLINE_CACHE_VERSION}</span>
+                    </div>
+                  </div>
+                )}
 
                 <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center gap-5">
                   <div className="p-2 bg-white border border-slate-200 rounded-xl shrink-0 shadow-xs">
@@ -3082,7 +3284,10 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       {!isOnline && (
         <div className="no-print fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
           <WifiOff className="h-4 w-4 shrink-0" />
-          <span>Mode hors-ligne actif — cache local actif</span>
+          <span>
+            Mode hors-ligne actif ({OFFLINE_CACHE_VERSION}) — {compiledActs.length} actes et{' '}
+            {localTemplates.length} modèles/formulaires disponibles localement
+          </span>
         </div>
       )}
 

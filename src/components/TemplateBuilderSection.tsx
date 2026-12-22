@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
   Check,
@@ -32,6 +32,7 @@ import {
   JURIACT_CATEGORIES,
   JuriActCategory,
   normalizeCategory,
+  replacePlaceholderNth,
 } from '../services/juriactFirestore';
 import { MarkdownActPreview } from '../utils/markdownActs';
 import { downloadWordDocument } from '../utils/wordExport';
@@ -51,6 +52,10 @@ export interface StandardTemplate extends FirestoreTemplate {
   sourceSynthesisNote?: string;
   sourceActRefs?: Array<{ id: string; title: string; reference: string }>;
   storageOrigin?: 'local' | 'cloud';
+  corporateForm?: string;
+  phase?: string;
+  pdfPage?: number;
+  sourceDoc?: string;
 }
 
 interface ClauseOption {
@@ -201,9 +206,30 @@ function renderFilledDocument(
   enabledClauses: string[]
 ): string {
   let out = tpl.body;
+  const placeholderCounts = new Map<string, number>();
+  for (const field of tpl.fields) {
+    if (field.placeholder && field.placeholder.startsWith('[') && field.placeholder.endsWith(']')) {
+      placeholderCounts.set(field.placeholder, (placeholderCounts.get(field.placeholder) || 0) + 1);
+    }
+  }
+  const seenPlaceholderIdx = new Map<string, number>();
+
   for (const field of tpl.fields) {
     const val = (values[field.key] || '').trim();
     out = out.split(`{{${field.key}}}`).join(val || `[${field.label}]`);
+    if (field.placeholder && field.placeholder.startsWith('[') && field.placeholder.endsWith(']')) {
+      const idx = seenPlaceholderIdx.get(field.placeholder) || 0;
+      seenPlaceholderIdx.set(field.placeholder, idx + 1);
+      if (val) {
+        const totalForPlaceholder = placeholderCounts.get(field.placeholder) || 1;
+        out = replacePlaceholderNth(
+          out,
+          field.placeholder,
+          val,
+          totalForPlaceholder > 1 ? idx : null
+        );
+      }
+    }
   }
   out = out.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, k) => {
     const val = (values[k] || '').trim();
@@ -276,6 +302,11 @@ export default function TemplateBuilderSection({
   const [enabledClauses, setEnabledClauses] = useState<string[]>([]);
   const [copiedTplId, setCopiedTplId] = useState<string | null>(null);
   const [savingCloudId, setSavingCloudId] = useState<string | null>(null);
+  const [templateSearch, setTemplateSearch] = useState('');
+  const [templateCategory, setTemplateCategory] = useState<string>('Toutes');
+  const [templateFormFilter, setTemplateFormFilter] = useState<string>('Toutes');
+  const [templatePhaseFilter, setTemplatePhaseFilter] = useState<string>('Toutes');
+  const [visibleTemplatesLimit, setVisibleTemplatesLimit] = useState<number>(60);
 
   const importTplRef = useRef<HTMLInputElement>(null);
 
@@ -286,9 +317,66 @@ export default function TemplateBuilderSection({
     return [...locals, ...clouds];
   }, [localTemplates, cloudTemplates]);
 
+  const templateCategoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of allTemplates) {
+      const cat = normalizeCategory(t.category);
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return counts;
+  }, [allTemplates]);
+
+  const availableCorporateForms = useMemo(() => {
+    const forms = new Set<string>();
+    for (const t of allTemplates) {
+      if (t.corporateForm) forms.add(t.corporateForm);
+    }
+    return Array.from(forms);
+  }, [allTemplates]);
+
+  const availablePhases = useMemo(() => {
+    const phases = new Set<string>();
+    for (const t of allTemplates) {
+      if (t.phase) phases.add(t.phase);
+    }
+    return Array.from(phases);
+  }, [allTemplates]);
+
+  const filteredTemplates = useMemo(() => {
+    const q = templateSearch.trim().toLowerCase();
+    return allTemplates.filter((t) => {
+      if (templateCategory !== 'Toutes' && normalizeCategory(t.category) !== templateCategory) {
+        return false;
+      }
+      if (templateFormFilter !== 'Toutes' && (t.corporateForm || '') !== templateFormFilter) {
+        return false;
+      }
+      if (templatePhaseFilter !== 'Toutes' && (t.phase || '') !== templatePhaseFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        t.title.toLowerCase().includes(q) ||
+        t.referenceCode.toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q) ||
+        (t.corporateForm || '').toLowerCase().includes(q) ||
+        (t.phase || '').toLowerCase().includes(q) ||
+        t.body.slice(0, 1200).toLowerCase().includes(q)
+      );
+    });
+  }, [allTemplates, templateSearch, templateCategory, templateFormFilter, templatePhaseFilter]);
+
+  useEffect(() => {
+    setVisibleTemplatesLimit(60);
+  }, [templateSearch, templateCategory, templateFormFilter, templatePhaseFilter]);
+
   const activeTemplate = useMemo(
-    () => allTemplates.find((t) => t.id === activeTemplateId) ?? allTemplates[0] ?? null,
-    [allTemplates, activeTemplateId]
+    () =>
+      allTemplates.find((t) => t.id === activeTemplateId) ??
+      filteredTemplates[0] ??
+      allTemplates[0] ??
+      null,
+    [allTemplates, filteredTemplates, activeTemplateId]
   );
 
   // Sync default enabled clauses when switching template
@@ -743,22 +831,23 @@ export default function TemplateBuilderSection({
   };
 
   const handleDownloadAllZip = async () => {
-    if (allTemplates.length === 0) return;
+    const exportTargets = filteredTemplates.length > 0 ? filteredTemplates : allTemplates;
+    if (exportTargets.length === 0) return;
     setIsZipping(true);
     try {
       const zip = new JSZip();
-      for (const tpl of allTemplates) {
+      for (const tpl of exportTargets) {
         const fname = `${slugifyFilename(tpl.referenceCode + '-' + tpl.title)}.md`;
         zip.file(`modeles-markdown/${fname}`, serializeTemplateToMarkdown(tpl));
       }
-      zip.file('catalogue-modeles-standards.json', JSON.stringify(allTemplates, null, 2));
+      zip.file('catalogue-modeles-standards.json', JSON.stringify(exportTargets, null, 2));
       const blob = await zip.generateAsync({ type: 'blob' });
       downloadBlob(
         `jurisacte-modeles-standards-${new Date().toISOString().slice(0, 10)}.zip`,
         blob,
         'application/zip'
       );
-      onNotify(`${allTemplates.length} modèle(s) téléchargé(s) dans l’archive ZIP.`);
+      onNotify(`${exportTargets.length} modèle(s) téléchargé(s) dans l’archive ZIP.`);
     } catch {
       onNotify('Erreur lors de la création de l’archive ZIP.');
     } finally {
@@ -844,7 +933,9 @@ export default function TemplateBuilderSection({
             >
               <FolderArchive className="h-3.5 w-3.5 text-[#1e3a8a]" />
               <span>
-                {isZipping ? 'Préparation...' : `Tout télécharger (.zip · ${allTemplates.length})`}
+                {isZipping
+                  ? 'Préparation...'
+                  : `Télécharger (.zip · ${filteredTemplates.length < allTemplates.length ? filteredTemplates.length : allTemplates.length})`}
               </span>
             </button>
           )}
@@ -1200,49 +1291,160 @@ export default function TemplateBuilderSection({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Catalog List */}
         <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden max-h-[75vh] overflow-y-auto">
-          <div className="px-4 py-3 bg-[#f8fafc] border-b border-slate-200 flex items-center justify-between sticky top-0 z-10">
-            <span className="text-xs font-semibold text-slate-800">
-              Modèles standards ({allTemplates.length})
-            </span>
-            <span className="text-[11px] text-slate-500">Prêts à télécharger</span>
+          <div className="px-4 py-3 bg-[#f8fafc] border-b border-slate-200 space-y-2.5 sticky top-0 z-10">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-800 tabular-nums">
+                Modèles ({filteredTemplates.length}/{allTemplates.length})
+              </span>
+              {(templateSearch ||
+                templateCategory !== 'Toutes' ||
+                templateFormFilter !== 'Toutes' ||
+                templatePhaseFilter !== 'Toutes') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTemplateSearch('');
+                    setTemplateCategory('Toutes');
+                    setTemplateFormFilter('Toutes');
+                    setTemplatePhaseFilter('Toutes');
+                  }}
+                  className="text-[11px] font-medium text-[#1e3a8a] hover:underline"
+                >
+                  Réinitialiser
+                </button>
+              )}
+            </div>
+
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={templateSearch}
+                onChange={(e) => setTemplateSearch(e.target.value)}
+                placeholder="Rechercher un modèle ou formulaire OHADA..."
+                className="w-full bg-white border border-slate-200 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1e3a8a]"
+              />
+            </div>
+
+            <select
+              value={templateCategory}
+              onChange={(e) => {
+                setTemplateCategory(e.target.value);
+                if (e.target.value !== 'Sociétés commerciales & GIE (OHADA)' && e.target.value !== 'Toutes') {
+                  setTemplateFormFilter('Toutes');
+                  setTemplatePhaseFilter('Toutes');
+                }
+              }}
+              aria-label="Filtrer les modèles par catégorie"
+              className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+            >
+              <option value="Toutes">Toutes catégories ({allTemplates.length})</option>
+              {JURIACT_CATEGORIES.map((cat) => {
+                const count = templateCategoryCounts.get(cat) || 0;
+                return (
+                  <option key={cat} value={cat}>
+                    {cat} ({count})
+                  </option>
+                );
+              })}
+            </select>
+
+            {availableCorporateForms.length > 0 &&
+              (templateCategory === 'Toutes' ||
+                templateCategory === 'Sociétés commerciales & GIE (OHADA)') && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={templateFormFilter}
+                    onChange={(e) => setTemplateFormFilter(e.target.value)}
+                    aria-label="Filtrer par forme sociale OHADA"
+                    className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                  >
+                    <option value="Toutes">Toutes formes ({availableCorporateForms.length})</option>
+                    {availableCorporateForms.map((form) => (
+                      <option key={form} value={form}>
+                        {form}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={templatePhaseFilter}
+                    onChange={(e) => setTemplatePhaseFilter(e.target.value)}
+                    aria-label="Filtrer par phase de vie sociale"
+                    className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                  >
+                    <option value="Toutes">Toutes phases</option>
+                    {availablePhases.map((ph) => (
+                      <option key={ph} value={ph}>
+                        {ph}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
           </div>
 
-          {allTemplates.length === 0 ? (
+          {filteredTemplates.length === 0 ? (
             <div className="p-6 text-center space-y-2">
-              <p className="text-sm font-medium text-slate-700">Aucun modèle standard construit</p>
+              <p className="text-sm font-medium text-slate-700">
+                {allTemplates.length === 0
+                  ? 'Aucun modèle standard construit'
+                  : 'Aucun modèle ne correspond aux filtres'}
+              </p>
               <p className="text-xs text-slate-500 leading-relaxed">
-                Choisissez un type d’acte ou cochez 1 à 6 actes ci-dessus, puis cliquez sur « Construire le modèle standard ».
+                {allTemplates.length === 0
+                  ? 'Choisissez un type d’acte ou cochez 1 à 6 actes ci-dessus, puis cliquez sur « Construire le modèle standard ».'
+                  : 'Modifiez votre recherche ou réinitialisez les filtres ci-dessus.'}
               </p>
             </div>
           ) : (
-            allTemplates.map((tpl) => {
-              const active = activeTemplate?.id === tpl.id;
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => handleSelectTemplate(tpl)}
-                  className={`w-full text-left p-4 transition-colors ${
-                    active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="font-mono text-xs text-[#1e3a8a] tabular-nums truncate">
-                      {tpl.referenceCode}
-                    </span>
-                    <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
-                      {tpl.storageOrigin === 'cloud' ? 'JuriAct Cloud' : 'Local'}
-                    </span>
-                  </div>
-                  <div className="text-sm font-semibold text-slate-900 line-clamp-2">
-                    {tpl.title}
-                  </div>
-                  <div className="text-xs text-slate-500 mt-1 truncate">
-                    {tpl.category} · {tpl.fields.length} var. · {tpl.optionalClauses.length} clause(s)
-                  </div>
-                </button>
-              );
-            })
+            <>
+              {filteredTemplates.slice(0, visibleTemplatesLimit).map((tpl) => {
+                const active = activeTemplate?.id === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => handleSelectTemplate(tpl)}
+                    className={`w-full text-left p-4 transition-colors ${
+                      active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="font-mono text-xs text-[#1e3a8a] tabular-nums truncate">
+                        {tpl.referenceCode}
+                      </span>
+                      <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                        {tpl.storageOrigin === 'cloud'
+                          ? 'JuriAct Cloud'
+                          : tpl.corporateForm
+                            ? tpl.corporateForm
+                            : 'Local'}
+                      </span>
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 line-clamp-2">
+                      {tpl.title}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1 truncate">
+                      {tpl.phase || tpl.category} · {tpl.fields.length} var.
+                      {tpl.optionalClauses.length > 0
+                        ? ` · ${tpl.optionalClauses.length} clause(s)`
+                        : ''}
+                    </div>
+                  </button>
+                );
+              })}
+              {filteredTemplates.length > visibleTemplatesLimit && (
+                <div className="p-3 text-center bg-[#f8fafc]">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleTemplatesLimit((prev) => prev + 60)}
+                    className="w-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3 py-2 rounded-lg text-xs font-semibold tabular-nums"
+                  >
+                    Afficher 60 modèles de plus ({filteredTemplates.length - visibleTemplatesLimit} restants)
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -1410,6 +1612,15 @@ export default function TemplateBuilderSection({
                   <span>{activeTemplate.referenceCode}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-sans text-slate-600">{activeTemplate.category}</span>
+                  {activeTemplate.corporateForm && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-sans font-medium text-slate-700">
+                        {activeTemplate.corporateForm}
+                        {activeTemplate.phase ? ` — ${activeTemplate.phase}` : ''}
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="font-sans text-slate-500">
                     {activeTemplate.fields.length} variable(s)

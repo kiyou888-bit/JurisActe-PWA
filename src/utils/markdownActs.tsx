@@ -469,7 +469,9 @@ export function parsedActToLocalAct(item: ParsedMarkdownAct, index: number, toda
 }
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
-  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\{\{[^}]+\}\})/g);
+  const tokens = text.split(
+    /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\{\{[^}]+\}\}|\[[A-Za-zÀ-ÿ][^\]\n]{0,110}\](?!\())/g
+  );
   return tokens.map((token, i) => {
     if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
       return (
@@ -492,7 +494,10 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
         </code>
       );
     }
-    if (token.startsWith('{{') && token.endsWith('}}')) {
+    if (
+      (token.startsWith('{{') && token.endsWith('}}')) ||
+      (token.startsWith('[') && token.endsWith(']'))
+    ) {
       return (
         <span key={i} className="font-mono text-xs bg-blue-50 text-[#1e3a8a] px-1 py-0.5 rounded">
           {token}

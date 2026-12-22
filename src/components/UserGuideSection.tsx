@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   BookOpen,
   Search,
@@ -19,8 +19,10 @@ import {
   Cloud,
   ExternalLink,
   ChevronRight,
-  FileSignature
+  FileSignature,
+  Scale
 } from 'lucide-react';
+import LegalGuidesPanel from './LegalGuidesPanel';
 
 interface UserGuideProps {
   onNavigate: (section: 'dashboard' | 'acts' | 'builder' | 'contracts' | 'cases' | 'settings') => void;
@@ -54,8 +56,16 @@ export default function UserGuideSection({
   totalTemplates,
   totalClauses
 }: UserGuideProps) {
-  const [activeTab, setActiveTab] = useState<'all' | 'search' | 'templates' | 'wizard' | 'predictive' | 'clauses' | 'export' | 'variables'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'droit' | 'search' | 'templates' | 'wizard' | 'predictive' | 'clauses' | 'export' | 'variables'>('all');
   const [copiedSnippet, setCopiedSnippet] = useState<string | null>(null);
+  const legalGuidesRef = useRef<HTMLDivElement | null>(null);
+
+  const openLegalGuides = () => {
+    setActiveTab('droit');
+    setTimeout(() => {
+      legalGuidesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
 
   // Interactive Bracket Replacer Playground state
   const [testNomDemandeur, setTestNomDemandeur] = useState('Société ALPHA SARL');
@@ -92,19 +102,19 @@ export default function UserGuideSection({
     {
       id: 'templates',
       number: 2,
-      title: 'Comprendre et Utiliser les 490 Modèles Standards Anonymisés',
-      subtitle: 'Tous les noms propres et villes sont standardisés entre crochets tout en préservant le droit.',
-      badge: '490 modèles prêts à l’emploi',
+      title: 'Utiliser les 490 Modèles Standards & 460 Formulaires OHADA Sociétés',
+      subtitle: 'Tous les noms propres, villes et champs sociétaires sont standardisés entre crochets.',
+      badge: '947 modèles & formulaires',
       description:
-        'Chaque modèle standard a été anonymisé avec rigueur : les noms, dates et montants sont remplacés par des variables explicites entre crochets comme [Nom du Demandeur], [Ville], [Numéro de Dossier]. Toutes les tournures de faits, l’argumentation juridique et les dispositifs sont scrupuleusement conservés.',
+        'Chaque modèle ou formulaire OHADA (SNC, SCS, SARL, SARLU, SA, SAU, SAS, SASU, SEP, GIE) comporte des variables explicites entre crochets comme [Nom du Demandeur], [dénomination sociale], [Ville] ou [date]. Les trames juridiques et dispositions OHADA sont scrupuleusement conservées.',
       keyPoints: [
-        'Rendez-vous dans la section "Construction" pour parcourir les 490 modèles.',
-        'Téléchargez le modèle au format Markdown (.md) ou JSON en un clic.',
-        'Cliquez sur "Générer un acte depuis ce modèle" pour l’ouvrir directement dans l’éditeur de rédaction.',
-        'Téléchargez l’archive complète ZIP contenant les 490 fiches .md prêtes pour votre cabinet.'
+        'Rendez-vous dans la section "Construction" pour parcourir et filtrer les 490 modèles et 460 formulaires OHADA.',
+        'Filtrez par catégorie ("Sociétés commerciales & GIE (OHADA)"), forme sociale (SARL, SA, SAS, GIE…) ou phase de vie.',
+        'Remplissez le formulaire interactif ou cliquez sur "Créer un acte" pour l’ouvrir dans l’éditeur.',
+        'Exportez un modèle (.md/.json/.docx) ou téléchargez le catalogue filtré en archive ZIP.'
       ],
-      tips: 'Règle des crochets : Il vous suffit de remplacer le texte situé entre crochets par les coordonnées réelles de vos clients.',
-      ctaText: 'Ouvrir les 490 modèles standards',
+      tips: 'Règle des crochets : Il vous suffit de remplacer le texte situé entre crochets via l’onglet "Remplir & Générer".',
+      ctaText: 'Ouvrir les modèles & formulaires OHADA',
       action: () => onNavigate('builder')
     },
     {
@@ -227,26 +237,34 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
           </h2>
           <p className="mt-2 text-blue-100 text-sm sm:text-base leading-relaxed">
             Bienvenue dans JurisActe. Ce guide vous détaille le fonctionnement complet de l'application
-            pour que vous ne vous perdiez plus jamais. De la sélection parmi les <strong>487 actes sources</strong> et
-            les <strong>490 modèles standards</strong>, jusqu'à la rédaction assistée et l'impression pour l'audience.
+            pour que vous ne vous perdiez plus jamais. De la sélection parmi les <strong>487 actes sources</strong>,
+            les <strong>490 modèles standards</strong> et les <strong>460 formulaires OHADA Sociétés &amp; GIE</strong>, jusqu'à la rédaction assistée et l'impression pour l'audience.
           </p>
 
-          <div className="mt-6 flex flex-wrap items-center gap-3">
+          <div className="mt-6 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={onOpenWizard}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-medium text-xs sm:text-sm shadow-sm transition-colors whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-medium text-xs sm:text-sm shadow-sm transition-colors"
             >
-              <Wand2 className="h-4 w-4" />
-              Lancer l’Assistant de rédaction pas à pas
+              <Wand2 className="h-4 w-4 shrink-0" />
+              <span>Lancer l’Assistant pas à pas</span>
+            </button>
+            <button
+              type="button"
+              onClick={openLegalGuides}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-900 font-semibold text-xs sm:text-sm shadow-sm transition-colors"
+            >
+              <Scale className="h-4 w-4 shrink-0" />
+              <span>Délais, Juridictions & Procédures</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigate('builder')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium text-xs sm:text-sm transition-colors whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium text-xs sm:text-sm transition-colors"
             >
-              <Layers className="h-4 w-4" />
-              Voir les 490 modèles standards
+              <Layers className="h-4 w-4 shrink-0" />
+              <span>Voir les modèles & formulaires OHADA</span>
             </button>
           </div>
         </div>
@@ -258,8 +276,8 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
             <div className="text-xs text-blue-200 mt-0.5">Actes juridiques indexés</div>
           </div>
           <div>
-            <div className="text-2xl font-bold font-mono tabular-nums">{totalTemplates || 490}</div>
-            <div className="text-xs text-blue-200 mt-0.5">Modèles standards anonymisés</div>
+            <div className="text-2xl font-bold font-mono tabular-nums">{totalTemplates || 947}</div>
+            <div className="text-xs text-blue-200 mt-0.5">Modèles & formulaires OHADA</div>
           </div>
           <div>
             <div className="text-2xl font-bold font-mono tabular-nums">{totalClauses || 29}</div>
@@ -283,7 +301,19 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
               : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
-          Vue d’ensemble (Toutes les étapes)
+          Vue d’ensemble (Tout afficher)
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('droit')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 text-left ${
+            activeTab === 'droit'
+              ? 'bg-[#1e3a8a] text-white shadow-xs'
+              : 'bg-blue-50 text-[#1e3a8a] border border-blue-200 hover:bg-blue-100'
+          }`}
+        >
+          <Scale className="h-3.5 w-3.5 shrink-0" />
+          <span>Guides Délais, Juridictions & Procédures</span>
         </button>
         <button
           type="button"
@@ -305,7 +335,7 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
               : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
-          2. Les 490 Modèles standards
+          2. Modèles & Formulaires OHADA
         </button>
         <button
           type="button"
@@ -364,8 +394,15 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
         </button>
       </div>
 
+      {/* Practical Legal Guides: Jurisdictions, Deadlines & Procedures (Cameroon & OHADA) */}
+      {(activeTab === 'all' || activeTab === 'droit') && (
+        <div ref={legalGuidesRef} className="scroll-mt-4">
+          <LegalGuidesPanel />
+        </div>
+      )}
+
       {/* Main Steps Grid */}
-      {activeTab !== 'variables' && (
+      {activeTab !== 'variables' && activeTab !== 'droit' && (
         <div className="space-y-6">
           {filteredSteps.map((step) => (
             <div
@@ -565,7 +602,7 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
                   onClick={() => onNavigate('builder')}
                   className="text-xs font-semibold text-[#1e3a8a] hover:underline inline-flex items-center gap-1"
                 >
-                  Accéder aux 490 modèles
+                  Accéder aux modèles &amp; formulaires OHADA
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -598,7 +635,7 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
               Puis-je utiliser l'application au tribunal sans internet ?
             </h4>
             <p className="text-slate-600 leading-relaxed">
-              Oui, à 100%. Grâce au Service Worker PWA, l'intégralité des 487 actes, des 490 modèles et de l'assistant de rédaction fonctionne hors-ligne. Vos modifications sont stockées dans le cache sécurisé de votre navigateur et se synchroniseront automatiquement si vous vous connectez à votre compte JuriAct.
+              Oui, à 100%. Grâce au Service Worker PWA, l'intégralité des 487 actes, des 490 modèles, des 460 formulaires OHADA Sociétés &amp; GIE et de l'assistant de rédaction fonctionne hors-ligne. Vos modifications sont stockées dans le cache sécurisé de votre navigateur et se synchroniseront automatiquement si vous vous connectez à votre compte JuriAct.
             </p>
           </div>
 
@@ -613,10 +650,10 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
 
           <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
             <h4 className="font-bold text-slate-900">
-              Comment exporter l'intégralité des 490 modèles d'un coup ?
+              Comment exporter les modèles standards et formulaires OHADA d'un coup ?
             </h4>
             <p className="text-slate-600 leading-relaxed">
-              Dans la section "Construction", cliquez sur le bouton "Pack 490 Modèles .ZIP". Vous recevrez une archive complète contenant chaque modèle au format Markdown (.md) et JSON, prêts pour vos classeurs numériques de cabinet ou vos partages confraternels.
+              Dans la section "Construction", filtrez si besoin par catégorie ou forme sociale puis cliquez sur le bouton "Télécharger (.zip)". Vous recevrez une archive complète contenant chaque modèle au format Markdown (.md) et JSON, prêts pour vos classeurs numériques de cabinet ou vos partages confraternels.
             </p>
           </div>
         </div>
