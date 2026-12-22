@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export const OFFLINE_CACHE_VERSION = 'v14';
+export const OFFLINE_CACHE_VERSION = 'v19';
 export const OFFLINE_CACHE_NAME = `jurisacte-pwa-${OFFLINE_CACHE_VERSION}`;
 
 export interface OfflineCacheStatus {
@@ -283,11 +283,11 @@ export async function forceUpdateOfflineCache(): Promise<{
   }
 }
 
-export async function ensureOfflineCacheSynced(): Promise<OfflineCacheStatus> {
+export async function ensureOfflineCacheSynced(): Promise<{ status: OfflineCacheStatus; updated: boolean }> {
   const status = await getOfflineCacheStatus();
   if (typeof navigator !== 'undefined' && navigator.onLine && !status.isComplete) {
     const res = await forceUpdateOfflineCache();
-    return res.status;
+    return { status: res.status, updated: res.success };
   }
-  return status;
+  return { status, updated: false };
 }

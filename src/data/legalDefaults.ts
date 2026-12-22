@@ -171,7 +171,7 @@ export const DEFAULT_CLAUSES: ContractClause[] = [
     stage: 'Au fond & Discussion',
     sourceFreq: '361/487 actes',
     title: 'Moyen de cassation (Violation de la loi / Défaut de base légale)',
-    text: `\n\nIII. AU FOND : DISCUSSION JURIDIQUE\n\nSur le moyen unique / premier moyen pris de la violation de {{texte_loi_viole}}\n\nEn ce que l’arrêt / le jugement attaqué a cru devoir {{grief_decision}} ;\n\nAlors que selon les dispositions impératives de {{texte_loi_viole}}, {{regle_droit_applicable}} ;\n\nAttendu qu’en statuant comme ils l’ont fait, sans caractériser ni motiver en droit {{element_manquant}}, les juges du fond ont entaché leur décision d’un défaut de base légale manifeste et encouru la cassation / l’infirmation.`
+    text: `\n\nIII. AU FOND : DISCUSSION JURIDIQUE\n\nA. SUR LE PREMIER MOYEN PRIS DE LA VIOLATION DE {{texte_loi_viole}}\n\nEn ce que l’arrêt / le jugement attaqué a cru devoir {{grief_decision}} ;\n\nAlors que selon les dispositions impératives de {{texte_loi_viole}}, {{regle_droit_applicable}} ;\n\nAttendu qu’en statuant comme ils l’ont fait, sans caractériser ni motiver en droit {{element_manquant}}, les juges du fond ont entaché leur décision d’un défaut de base légale manifeste et encouru la cassation / l’infirmation.\n\nB. SUR LE SECOND MOYEN TIRÉ DU DÉFAUT DE MOTIFS ET DE BASE LÉGALE\n\nAttendu qu’il est de principe constant que toute décision de justice doit être motivée en fait et en droit ;\n\nQu’en s’abstenant de répondre aux chefs péremptoires de conclusions régulièrement déposés par {{demandeur_nom}}, la décision entreprise encourt censure et annulation.`
   },
   {
     id: 'clause-fond-ohada',

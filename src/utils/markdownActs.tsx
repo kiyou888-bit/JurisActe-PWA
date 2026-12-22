@@ -2,6 +2,11 @@ import React from 'react';
 import JSZip from 'jszip';
 import { JURIACT_CATEGORIES, JuriActCategory } from '../services/juriactFirestore';
 import { LegalAct } from '../data/legalDefaults';
+import {
+  expandSacramentalLines,
+  isLegalOutlineHeadingLine,
+  isSacramentalFormulaLine,
+} from './sacramentalFormulas';
 
 export interface ParsedMarkdownAct {
   title: string;
@@ -554,7 +559,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
 }
 
 export function MarkdownActPreview({ content }: { content: string }) {
-  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const lines = expandSacramentalLines(content.replace(/\r\n/g, '\n').split('\n'));
   const elements: React.ReactNode[] = [];
   let listBuffer: { ordered: boolean; items: string[] } | null = null;
 
@@ -604,21 +609,26 @@ export function MarkdownActPreview({ content }: { content: string }) {
       flushList(`line-${idx}`);
       const level = headingMatch[1].length;
       const text = headingMatch[2];
+      const outlineLevel = isLegalOutlineHeadingLine(text);
+      const isCentered = isSacramentalFormulaLine(text) || outlineLevel !== null;
+      const centeredCls = isCentered
+        ? ` text-center${outlineLevel ? ' underline underline-offset-4' : ''}`
+        : '';
       if (level === 1) {
         elements.push(
-          <h1 key={`h1-${idx}`} className="text-lg font-bold text-slate-900 pt-1 pb-2">
+          <h1 key={`h1-${idx}`} className={`text-lg font-bold text-slate-900 pt-1 pb-2${centeredCls}`}>
             {renderInlineMarkdown(text)}
           </h1>
         );
       } else if (level === 2) {
         elements.push(
-          <h2 key={`h2-${idx}`} className="text-base font-bold text-[#1e3a8a] pt-3 pb-1 border-b border-slate-100">
+          <h2 key={`h2-${idx}`} className={`text-base font-bold text-[#1e3a8a] pt-3 pb-1 border-b border-slate-100${centeredCls}`}>
             {renderInlineMarkdown(text)}
           </h2>
         );
       } else {
         elements.push(
-          <h3 key={`h3-${idx}`} className="text-sm font-bold text-slate-900 pt-2">
+          <h3 key={`h3-${idx}`} className={`text-sm font-bold text-slate-900 pt-2${centeredCls}`}>
             {renderInlineMarkdown(text)}
           </h3>
         );
@@ -667,10 +677,35 @@ export function MarkdownActPreview({ content }: { content: string }) {
       return;
     }
 
+    if (isSacramentalFormulaLine(trimmed)) {
+      flushList(`line-${idx}`);
+      elements.push(
+        <p
+          key={`sacramental-${idx}`}
+          className="text-sm sm:text-base font-bold text-slate-900 text-center tracking-wide py-1.5"
+        >
+          {renderInlineMarkdown(trimmed)}
+        </p>
+      );
+      return;
+    }
+
+    const outlineLevel = isLegalOutlineHeadingLine(trimmed);
+    if (outlineLevel) {
+      flushList(`line-${idx}`);
+      elements.push(
+        <p
+          key={`outline-${idx}`}
+          className={`${outlineLevel === 'roman' ? 'text-base pt-3' : 'text-sm pt-2'} font-bold text-slate-900 text-center underline underline-offset-4 pb-1`}
+        >
+          {renderInlineMarkdown(trimmed)}
+        </p>
+      );
+      return;
+    }
+
     if (
-      /^(PAR CES MOTIFS|DISPOSITIF|PLAISE [ÀA]|EN LA FORME|AU FOND|SOUS TOUTES R[ÉE]SERVES|BORDEREAU DES? PI[ÈE]CES|INVENTAIRE DES PI[ÈE]CES|ENTRE LES SOUSSIGN[ÉE]S|STATUTS|MANDAT|PROCURATION|ATTESTATION|ORDONNANCE|REQU[ÊE]TE|M[ÉE]MOIRE|PROC[ÈE]S-VERBAL)\b/i.test(
-        trimmed
-      ) &&
+      /^(ATTENDU QUE|CONSID[ÉE]RANT QUE)\b/i.test(trimmed) &&
       trimmed.length <= 100
     ) {
       flushList(`line-${idx}`);

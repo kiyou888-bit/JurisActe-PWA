@@ -142,9 +142,10 @@ async function fetchJsonWithOfflineCache<T>(
 
   if (typeof window !== 'undefined' && 'caches' in window) {
     try {
+      const versionedCache = await caches.open(OFFLINE_CACHE_NAME);
       const cached =
-        (await caches.match(url)) ||
-        (await (await caches.open(OFFLINE_CACHE_NAME)).match(url));
+        (await versionedCache.match(url)) ||
+        (await caches.match(url));
       if (cached && cached.ok) {
         return (await cached.json()) as T;
       }
@@ -437,7 +438,14 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
   useEffect(() => {
     if (isOnline) {
-      ensureOfflineCacheSynced().then(setOfflineCacheStatus).catch(() => {});
+      ensureOfflineCacheSynced()
+        .then(({ status, updated }) => {
+          setOfflineCacheStatus(status);
+          if (updated) {
+            loadOfflineDatasets(true).catch(() => {});
+          }
+        })
+        .catch(() => {});
     } else {
       getOfflineCacheStatus().then(setOfflineCacheStatus).catch(() => {});
     }
@@ -2690,10 +2698,10 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                                 content: selectedAct.content,
                                 lineSpacing: 1.15,
                               });
-                              notify('Acte téléchargé en Word (.docx) justifié, interligne 1,15.');
+                              notify('Acte téléchargé en Word (.docx) justifié, formules sacramentelles centrées.');
                             }}
                             className="border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#1e3a8a] px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-                            title="Télécharger en Word (.docx) justifié, interligne 1,15"
+                            title="Télécharger en Word (.docx) justifié, interligne 1,15, formules sacramentelles centrées"
                           >
                             <FileText className="h-3.5 w-3.5" />
                             <span>Word (.docx)</span>
@@ -2889,7 +2897,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                                       content: merged,
                                       lineSpacing: 1.15,
                                     });
-                                    notify('Préremplissage prédictif appliqué et Word (.docx) justifié 1,15 téléchargé.');
+                                    notify('Préremplissage prédictif appliqué et Word (.docx) justifié téléchargé (formules sacramentelles centrées).');
                                   }}
                                   className="border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
                                 >

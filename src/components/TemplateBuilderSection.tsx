@@ -665,6 +665,11 @@ export default function TemplateBuilderSection({
     if (selectedSources.length > 0) {
       body = primary.content.trim()
         .replace(/^--\s*page\s+\d+\s*--$/gim, '')
+        .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '{{email_cabinet}}')
+        .replace(/(?:\(\+?237\)|\+?237|\b(?:T[ée]l(?:[ée]phone)?|Fax)\s*[:.]?)\s*[\d.\-\s/()]{6,35}/gi, '{{telephone_cabinet}}')
+        .replace(/\bB\.?\s*P\.?\s*[:.;]?\s*[0-9][0-9\s]{1,7}(?:\s+[A-Za-zÀ-ÿ\-]+)?/gi, '{{boite_postale}}')
+        .replace(/\b(?:CABINET(?:\s+D['’]AVOCATS?)?|ETUDE|ÉTUDE)\s+(?:DE\s+)?(?:MA[ÎI]TRE|ME)\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’\-\s]{2,50}/gi, '{{nom_cabinet}}')
+        .replace(/\b(?:Me|Ma[îi]tre)\s+(?!d['’]|de\s|des\s|du\s|en\s|pour\s|d’ouvrage|d’oeuvre|d’œuvre|des\s+requêtes|de\s+céans|\[)([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’\-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’\-]+){0,3})/g, '{{avocat_conseil}}')
         .replace(/(^|\n)(POUR\s*[:.]\s*)([^\n]+)/gi, '$1$2{{demandeur_nom}}')
         .replace(/(^|\n)(CONTRE\s*[:.]\s*)([^\n]+)/gi, '$1$2{{defendeur_nom}}')
         .replace(/(^|\n)(AFF(?:AIRE)?\s*[:.]\s*)([^\n]+)/gi, '$1$2{{demandeur_nom}} c/ {{defendeur_nom}}')
@@ -1991,10 +1996,10 @@ export default function TemplateBuilderSection({
                               filename: `${slugifyFilename(activeTemplate.title)}-genere`,
                               lineSpacing: 1.15,
                             });
-                            onNotify('Document téléchargé en Word (.docx) justifié, interligne 1,15.');
+                            onNotify('Document téléchargé en Word (.docx) justifié, formules sacramentelles centrées.');
                           }}
                           className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-                          title="Télécharger au format Microsoft Word (.docx) justifié, interligne 1,15"
+                          title="Télécharger au format Microsoft Word (.docx) justifié, interligne 1,15, formules sacramentelles centrées"
                         >
                           <FileText className="h-3.5 w-3.5" />
                           <span>Word (.docx · Justifié 1,15)</span>

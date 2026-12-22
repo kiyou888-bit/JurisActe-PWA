@@ -1,4 +1,10 @@
 import JSZip from 'jszip';
+import {
+  expandSacramentalLines,
+  isLegalOutlineHeadingLine,
+  isOpeningOrTransitionSacramentalFormula,
+  isSacramentalFormulaLine,
+} from './sacramentalFormulas';
 
 export interface WordExportOptions {
   title: string;
@@ -168,6 +174,7 @@ function parseInlineMarkdown(rawLine: string, baseOpts: TextRunOptions = {}): st
 
 interface ParagraphOptions {
   lineTwips: number;
+  alignment?: 'both' | 'center';
   spaceBefore?: number;
   spaceAfter?: number;
   leftIndent?: number;
@@ -178,12 +185,13 @@ interface ParagraphOptions {
 }
 
 /**
- * Generates an OOXML paragraph always justified (<w:jc w:val="both"/>)
+ * Generates an OOXML paragraph (justified by default, or centered for sacramental formulas/titles)
  * with exact line spacing (default 1.15 = 276 twips auto).
  */
-function buildJustifiedParagraph(runsXml: string, opts: ParagraphOptions): string {
+function buildParagraph(runsXml: string, opts: ParagraphOptions): string {
+  const jc = opts.alignment === 'center' ? 'center' : 'both';
   const pPrParts: string[] = [
-    '<w:jc w:val="both"/>',
+    `<w:jc w:val="${jc}"/>`,
     `<w:spacing w:before="${opts.spaceBefore ?? 0}" w:after="${opts.spaceAfter ?? 120}" w:line="${opts.lineTwips}" w:lineRule="auto"/>`,
   ];
 
@@ -225,7 +233,7 @@ function stripFrontmatter(raw: string): string {
 
 function buildDocumentBodyXml(content: string, lineTwips: number): string {
   const clean = stripFrontmatter(content);
-  const lines = clean.split('\n');
+  const lines = expandSacramentalLines(clean.split('\n'));
   const paragraphs: string[] = [];
 
   for (let i = 0; i < lines.length; i++) {
@@ -236,7 +244,7 @@ function buildDocumentBodyXml(content: string, lineTwips: number): string {
       // Skip consecutive empty lines to avoid bloated whitespace while preserving section rhythm
       if (i > 0 && lines[i - 1].trim() !== '') {
         paragraphs.push(
-          buildJustifiedParagraph('', {
+          buildParagraph('', {
             lineTwips,
             spaceBefore: 0,
             spaceAfter: 60,
@@ -249,7 +257,7 @@ function buildDocumentBodyXml(content: string, lineTwips: number): string {
     // Horizontal rule
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       paragraphs.push(
-        buildJustifiedParagraph('', {
+        buildParagraph('', {
           lineTwips,
           spaceBefore: 80,
           spaceAfter: 120,
@@ -270,17 +278,22 @@ function buildDocumentBodyXml(content: string, lineTwips: number): string {
           : level === 2
             ? H2_FONT_SIZE_HALF_PT
             : H3_FONT_SIZE_HALF_PT;
+      const isSacramental = isSacramentalFormulaLine(headingText);
+      const outlineLevel = isLegalOutlineHeadingLine(headingText);
+      const shouldCenter = isSacramental || outlineLevel !== null;
       const runs = parseInlineMarkdown(headingText, {
         bold: true,
+        underline: outlineLevel !== null,
         sizeHalfPt: size,
-        colorHex: level === 1 ? '0F172A' : '1E3A8A',
+        colorHex: level === 1 || shouldCenter ? '0F172A' : '1E3A8A',
       });
       paragraphs.push(
-        buildJustifiedParagraph(runs, {
+        buildParagraph(runs, {
           lineTwips,
+          alignment: shouldCenter ? 'center' : 'both',
           spaceBefore: level === 1 ? 240 : 180,
           spaceAfter: 100,
-          keepNext: true,
+          keepNext: isSacramental ? isOpeningOrTransitionSacramentalFormula(headingText) : true,
         })
       );
       continue;
@@ -294,7 +307,7 @@ function buildDocumentBodyXml(content: string, lineTwips: number): string {
         colorHex: '334155',
       });
       paragraphs.push(
-        buildJustifiedParagraph(runs, {
+        buildParagraph(runs, {
           lineTwips,
           leftIndent: 567, // ~1 cm
           spaceBefore: 40,
@@ -311,7 +324,7 @@ function buildDocumentBodyXml(content: string, lineTwips: number): string {
       const bulletRun = `${buildTextRun('•', { bold: true })}<w:r><w:tab/></w:r>`;
       const textRuns = parseInlineMarkdown(bulletMatch[1]);
       paragraphs.push(
-        buildJustifiedParagraph(bulletRun + textRuns, {
+        buildParagraph(bulletRun + textRuns, {
           lineTwips,
           leftIndent: 567,
           hangingIndent: 283,
@@ -328,7 +341,7 @@ function buildDocumentBodyXml(content: string, lineTwips: number): string {
       const numRun = buildTextRun(`${numMatch[1]} `, { bold: true });
       const textRuns = parseInlineMarkdown(numMatch[2]);
       paragraphs.push(
-        buildJustifiedParagraph(numRun + textRuns, {
+        buildParagraph(numRun + textRuns, {
           lineTwips,
           leftIndent: 567,
           hangingIndent: 283,
@@ -339,20 +352,57 @@ function buildDocumentBodyXml(content: string, lineTwips: number): string {
       continue;
     }
 
-    // Judicial structural keywords (PAR CES MOTIFS, DISPOSITIF, PLAISE AU TRIBUNAL, etc.)
-    const isStructuralKeyword =
-      /^(PAR CES MOTIFS|DISPOSITIF|PLAISE AU TRIBUNAL|EN LA FORME|AU FOND|SOUS TOUTES RESERVES|SOUS TOUTES RÉSERVES|BORDEREAU DES? PI[EÈ]CES|ATTENDU QUE|SUR CE)\s*[:;.]?$/i.test(
-        trimmed
+    // Formules sacramentelles et intitulés solennels : centrage obligatoire
+    if (isSacramentalFormulaLine(trimmed)) {
+      const runs = parseInlineMarkdown(trimmed, {
+        bold: true,
+        colorHex: '0F172A',
+      });
+      paragraphs.push(
+        buildParagraph(runs, {
+          lineTwips,
+          alignment: 'center',
+          spaceBefore: 160,
+          spaceAfter: 100,
+          keepNext: isOpeningOrTransitionSacramentalFormula(trimmed),
+        })
       );
+      continue;
+    }
+
+    // Grandes divisions (I, II, III...) et subdivisions (A, B, C...) de rigueur : centrées, gras, soulignées
+    const outlineLevel = isLegalOutlineHeadingLine(trimmed);
+    if (outlineLevel) {
+      const runs = parseInlineMarkdown(trimmed, {
+        bold: true,
+        underline: true,
+        sizeHalfPt: outlineLevel === 'roman' ? H2_FONT_SIZE_HALF_PT : BODY_FONT_SIZE_HALF_PT,
+        colorHex: '0F172A',
+      });
+      paragraphs.push(
+        buildParagraph(runs, {
+          lineTwips,
+          alignment: 'center',
+          spaceBefore: outlineLevel === 'roman' ? 200 : 140,
+          spaceAfter: 90,
+          keepNext: true,
+        })
+      );
+      continue;
+    }
+
+    // Autres mots-clés structurels (ATTENDU QUE, SUR LA DISCUSSION, etc.)
+    const isStructuralKeyword =
+      /^(ATTENDU QUE|CONSID[ÉE]RANT QUE)\s*[:;.]?$/i.test(trimmed);
     if (isStructuralKeyword) {
       const runs = parseInlineMarkdown(trimmed, {
         bold: true,
         colorHex: '0F172A',
       });
       paragraphs.push(
-        buildJustifiedParagraph(runs, {
+        buildParagraph(runs, {
           lineTwips,
-          spaceBefore: 160,
+          spaceBefore: 140,
           spaceAfter: 80,
           keepNext: true,
         })
@@ -363,7 +413,7 @@ function buildDocumentBodyXml(content: string, lineTwips: number): string {
     // Regular justified body paragraph
     const runs = parseInlineMarkdown(trimmed);
     paragraphs.push(
-      buildJustifiedParagraph(runs, {
+      buildParagraph(runs, {
         lineTwips,
         spaceBefore: 0,
         spaceAfter: 100,
@@ -458,7 +508,7 @@ export async function generateWordBlob(options: WordExportOptions): Promise<Blob
   const headerParts: string[] = [];
   if (options.title) {
     headerParts.push(
-      buildJustifiedParagraph(
+      buildParagraph(
         buildTextRun(options.title.toUpperCase(), {
           bold: true,
           sizeHalfPt: H1_FONT_SIZE_HALF_PT,
@@ -466,6 +516,7 @@ export async function generateWordBlob(options: WordExportOptions): Promise<Blob
         }),
         {
           lineTwips,
+          alignment: 'center',
           spaceBefore: 0,
           spaceAfter: 60,
           keepNext: true,
@@ -481,7 +532,7 @@ export async function generateWordBlob(options: WordExportOptions): Promise<Blob
 
   if (metaBits.length > 0) {
     headerParts.push(
-      buildJustifiedParagraph(
+      buildParagraph(
         buildTextRun(metaBits.join('   |   '), {
           italic: true,
           sizeHalfPt: 20, // 10pt
@@ -489,6 +540,7 @@ export async function generateWordBlob(options: WordExportOptions): Promise<Blob
         }),
         {
           lineTwips,
+          alignment: 'center',
           spaceBefore: 0,
           spaceAfter: 160,
           bottomBorder: true,
