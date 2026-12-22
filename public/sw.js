@@ -1,12 +1,12 @@
 /**
- * Service Worker for JurisActe Legal Suite (Version v8)
- * - Complete offline resilience for 487 procedural acts, 490 anonymized standard models, and 460 OHADA corporate templates.
+ * Service Worker for JurisActe Legal Suite (Version v9)
+ * - Complete offline resilience for 487 procedural acts, 487 anonymized standard models, and 460 OHADA corporate templates.
  * - Stale-While-Revalidate for offline JSON datasets with safe offline fallback.
  * - Network-first with cached index.html fallback for navigation.
  * - Explicit UPDATE_CACHE message support for runtime JS/CSS bundle & dataset refresh.
  */
 
-const CACHE_NAME = 'jurisacte-pwa-v8';
+const CACHE_NAME = 'jurisacte-pwa-v9';
 
 const CORE_ASSETS = [
   './',

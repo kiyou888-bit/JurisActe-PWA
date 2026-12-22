@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export const OFFLINE_CACHE_VERSION = 'v8';
+export const OFFLINE_CACHE_VERSION = 'v9';
 export const OFFLINE_CACHE_NAME = `jurisacte-pwa-${OFFLINE_CACHE_VERSION}`;
 
 export interface OfflineCacheStatus {
@@ -209,7 +209,7 @@ export async function forceUpdateOfflineCache(): Promise<{
       return {
         success: currentStatus.isComplete,
         message: currentStatus.isComplete
-          ? `Appareil hors-ligne : le cache ${OFFLINE_CACHE_VERSION} est déjà prêt (487 actes, 490 modèles, 460 formulaires OHADA Sociétés).`
+          ? `Appareil hors-ligne : le cache ${OFFLINE_CACHE_VERSION} est déjà prêt (487 actes, 487 modèles, 460 formulaires OHADA Sociétés).`
           : `Appareil hors-ligne : impossible de télécharger la mise à jour sans réseau (${currentStatus.cachedCount} fichier(s) déjà en cache).`,
         cacheName: OFFLINE_CACHE_NAME,
         status: currentStatus,
@@ -266,7 +266,7 @@ export async function forceUpdateOfflineCache(): Promise<{
     return {
       success: allDatasetsReady,
       message: allDatasetsReady
-        ? `Cache hors-ligne ${OFFLINE_CACHE_VERSION} mis à jour : 487 actes, 490 modèles, 460 formulaires OHADA Sociétés et l’application complète (${status.cachedCount} fichiers) sont prêts sans réseau.`
+        ? `Cache hors-ligne ${OFFLINE_CACHE_VERSION} mis à jour : 487 actes, 487 modèles, 460 formulaires OHADA Sociétés et l’application complète (${status.cachedCount} fichiers) sont prêts sans réseau.`
         : `Mise à jour partielle (${okCount}/${allAssets.length} fichiers) : vérifiez votre connexion pour finaliser les bases hors-ligne.`,
       cacheName: OFFLINE_CACHE_NAME,
       status,

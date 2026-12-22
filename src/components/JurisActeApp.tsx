@@ -252,7 +252,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [deletedCompiledIds, setDeletedCompiledIds] = useState<string[]>(() =>
     loadStored(STORAGE_KEYS.compiledDeleted, [])
   );
-  const [localActs, setLocalActs] = useState<LegalAct[]>(() => loadStored(STORAGE_KEYS.acts, INITIAL_ACTS));
+  const [localActs, setLocalActs] = useState<LegalAct[]>(() => {
+    const stored = loadStored<LegalAct[]>(STORAGE_KEYS.acts, []);
+    const defaultDemoTimestamps = new Map(INITIAL_ACTS.map((d) => [d.id, d.updatedAt]));
+    return stored.filter((a) => defaultDemoTimestamps.get(a.id) !== a.updatedAt);
+  });
   const [systemTemplates, setSystemTemplates] = useState<StandardTemplate[]>([]);
   const [customLocalTemplates, setCustomLocalTemplates] = useState<StandardTemplate[]>(() =>
     loadStored<StandardTemplate[]>(STORAGE_KEYS.standardTemplates, []).filter(
@@ -400,6 +404,22 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     getOfflineCacheStatus().then(setOfflineCacheStatus).catch(() => {});
   }, [isOnline]);
 
+  const { standardTemplatesCount, ohadaTemplatesCount } = useMemo(() => {
+    let std = 0;
+    let ohada = 0;
+    for (const t of systemTemplates) {
+      if (t.id.startsWith('ohada_soc_')) {
+        ohada += 1;
+      } else {
+        std += 1;
+      }
+    }
+    return {
+      standardTemplatesCount: std || 487,
+      ohadaTemplatesCount: ohada || 460,
+    };
+  }, [systemTemplates]);
+
   const localTemplates = useMemo(() => {
     const deletedSet = new Set(deletedTemplateIds);
     const activeSystem = systemTemplates
@@ -497,7 +517,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
   const handleSignOut = async () => {
     await signOut(auth);
-    setSelectedActId(localActs[0]?.id ?? '');
+    setSelectedActId(localActs[0]?.id ?? compiledActs[0]?.id ?? '');
     notify('Déconnecté de JuriAct.');
   };
 
@@ -1651,7 +1671,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     </span>
                   </div>
                   <p className="text-xs sm:text-sm text-blue-100 mt-1 leading-relaxed">
-                    Consultez nos <strong>guides pratiques (juridictions, délais &amp; procédures — Cameroun &amp; OHADA)</strong>, recherchez parmi les <strong>487 actes sources</strong>, exploitez les <strong>490 modèles standards</strong> et les <strong>460 formulaires OHADA Sociétés &amp; GIE</strong>, ou rédigez avec l’assistant en 8 étapes.
+                    Consultez nos <strong>guides pratiques (juridictions, délais &amp; procédures — Cameroun &amp; OHADA)</strong>, recherchez parmi les <strong>{compiledActs.length || 487} actes sources</strong>, exploitez les <strong>{standardTemplatesCount} modèles standards</strong> et les <strong>{ohadaTemplatesCount} formulaires OHADA Sociétés &amp; GIE</strong>, ou rédigez avec l’assistant en 8 étapes.
                   </p>
                 </div>
               </div>
@@ -1795,7 +1815,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       Vous vous sentez perdu ou découvrez l’application ?
                     </h3>
                     <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                      Consultez la <strong>Notice d’utilisation pas à pas</strong> : maîtrisez la recherche parmi les 487 actes, les 490 modèles standards, les 460 formulaires OHADA Sociétés &amp; GIE avec mentions entre crochets, l’assistant interactif et l’impression judiciaire.
+                      Consultez la <strong>Notice d’utilisation pas à pas</strong> : maîtrisez la recherche parmi les {compiledActs.length || 487} actes, les {standardTemplatesCount} modèles standards, les {ohadaTemplatesCount} formulaires OHADA Sociétés &amp; GIE avec mentions entre crochets, l’assistant interactif et l’impression judiciaire.
                     </p>
                   </div>
                 </div>
@@ -1848,7 +1868,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     </div>
                     <div className="text-xs text-slate-500 mt-1">
                       {offlineCacheStatus?.isComplete
-                        ? `Cache hors-ligne ${OFFLINE_CACHE_VERSION} prêt (487 + 490 + 460)`
+                        ? `Cache hors-ligne ${OFFLINE_CACHE_VERSION} prêt (${compiledActs.length || 487} + ${standardTemplatesCount} + ${ohadaTemplatesCount})`
                         : `Cache hors-ligne ${OFFLINE_CACHE_VERSION} actif`}
                     </div>
                   </div>
@@ -3065,7 +3085,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       }`}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>487 actes</span>
+                      <span>{compiledActs.length || 487} actes</span>
                     </div>
                     <div
                       className={`px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${
@@ -3075,7 +3095,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       }`}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>490 modèles</span>
+                      <span>{standardTemplatesCount} modèles</span>
                     </div>
                     <div
                       className={`px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${
@@ -3085,7 +3105,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       }`}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>460 OHADA</span>
+                      <span>{ohadaTemplatesCount} OHADA</span>
                     </div>
                     <div
                       className={`px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${

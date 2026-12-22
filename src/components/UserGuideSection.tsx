@@ -102,13 +102,13 @@ export default function UserGuideSection({
     {
       id: 'templates',
       number: 2,
-      title: 'Utiliser les 490 Modèles Standards & 460 Formulaires OHADA Sociétés',
+      title: 'Utiliser les 487 Modèles Standards & 460 Formulaires OHADA Sociétés',
       subtitle: 'Tous les noms propres, villes et champs sociétaires sont standardisés entre crochets.',
       badge: '947 modèles & formulaires',
       description:
         'Chaque modèle ou formulaire OHADA (SNC, SCS, SARL, SARLU, SA, SAU, SAS, SASU, SEP, GIE) comporte des variables explicites entre crochets comme [Nom du Demandeur], [dénomination sociale], [Ville] ou [date]. Les trames juridiques et dispositions OHADA sont scrupuleusement conservées.',
       keyPoints: [
-        'Rendez-vous dans la section "Construction" pour parcourir et filtrer les 490 modèles et 460 formulaires OHADA.',
+        'Rendez-vous dans la section "Construction" pour parcourir et filtrer les 487 modèles et 460 formulaires OHADA.',
         'Filtrez par catégorie ("Sociétés commerciales & GIE (OHADA)"), forme sociale (SARL, SA, SAS, GIE…) ou phase de vie.',
         'Remplissez le formulaire interactif ou cliquez sur "Créer un acte" pour l’ouvrir dans l’éditeur.',
         'Exportez un modèle (.md/.json/.docx) ou téléchargez le catalogue filtré en archive ZIP.'
@@ -237,8 +237,8 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
           </h2>
           <p className="mt-2 text-blue-100 text-sm sm:text-base leading-relaxed">
             Bienvenue dans JurisActe. Ce guide vous détaille le fonctionnement complet de l'application
-            pour que vous ne vous perdiez plus jamais. De la sélection parmi les <strong>487 actes sources</strong>,
-            les <strong>490 modèles standards</strong> et les <strong>460 formulaires OHADA Sociétés &amp; GIE</strong>, jusqu'à la rédaction assistée et l'impression pour l'audience.
+            pour que vous ne vous perdiez plus jamais. De la sélection parmi les <strong>{totalActs || 487} actes sources</strong>,
+            les <strong>487 modèles standards</strong> et les <strong>460 formulaires OHADA Sociétés &amp; GIE</strong>, jusqu'à la rédaction assistée et l'impression pour l'audience.
           </p>
 
           <div className="mt-6 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3">
@@ -635,7 +635,7 @@ Condamner la partie défenderesse au paiement de la somme provisionnelle de [Mon
               Puis-je utiliser l'application au tribunal sans internet ?
             </h4>
             <p className="text-slate-600 leading-relaxed">
-              Oui, à 100%. Grâce au Service Worker PWA, l'intégralité des 487 actes, des 490 modèles, des 460 formulaires OHADA Sociétés &amp; GIE et de l'assistant de rédaction fonctionne hors-ligne. Vos modifications sont stockées dans le cache sécurisé de votre navigateur et se synchroniseront automatiquement si vous vous connectez à votre compte JuriAct.
+              Oui, à 100%. Grâce au Service Worker PWA, l'intégralité des {totalActs || 487} actes, des 487 modèles, des 460 formulaires OHADA Sociétés &amp; GIE et de l'assistant de rédaction fonctionne hors-ligne. Vos modifications sont stockées dans le cache sécurisé de votre navigateur et se synchroniseront automatiquement si vous vous connectez à votre compte JuriAct.
             </p>
           </div>
 
