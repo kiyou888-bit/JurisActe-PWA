@@ -1,4 +1,6 @@
 import React, { useRef, useState } from 'react';
+import jsPDF from 'jspdf';
+import html2canvas from 'html2canvas';
 import {
   BookOpen,
   Search,
@@ -59,6 +61,45 @@ export default function UserGuideSection({
   const [activeTab, setActiveTab] = useState<'all' | 'droit' | 'search' | 'templates' | 'wizard' | 'predictive' | 'clauses' | 'export' | 'variables'>('all');
   const [copiedSnippet, setCopiedSnippet] = useState<string | null>(null);
   const legalGuidesRef = useRef<HTMLDivElement | null>(null);
+
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const guideContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const handleDownloadPdfNotice = async () => {
+    if (!guideContainerRef.current) return;
+    setIsExportingPdf(true);
+    try {
+      const canvas = await html2canvas(guideContainerRef.current, {
+        scale: 2,
+        useCORS: true,
+        logging: false,
+        windowWidth: 1200
+      });
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+      let heightLeft = pdfHeight;
+      let position = 0;
+
+      pdf.addImage(imgData, 'PNG', 0, position, pdfWidth, pdfHeight);
+      heightLeft -= pdf.internal.pageSize.getHeight();
+
+      while (heightLeft >= 0) {
+        position = heightLeft - pdfHeight;
+        pdf.addPage();
+        pdf.addImage(imgData, 'PNG', 0, position, pdfWidth, pdfHeight);
+        heightLeft -= pdf.internal.pageSize.getHeight();
+      }
+
+      pdf.save('Notice_Utilisation_JurisActe_OHADA.pdf');
+    } catch (err) {
+      console.error(err);
+      window.print();
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
 
   const openLegalGuides = () => {
     setActiveTab('droit');

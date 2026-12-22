@@ -280,6 +280,27 @@ export const DEFAULT_CLAUSES: ContractClause[] = [
     stage: 'Clauses contractuelles',
     title: 'Force Majeure',
     text: '\n\nARTICLE — FORCE MAJEURE\nAucune des Parties ne pourra être tenue responsable d’un retard ou d’un défaut d’exécution résultant d’un événement de force majeure présentant les caractères d’imprévisibilité, d’irrésistibilité et d’extériorité reconnus par la jurisprudence.'
+  } ,  // 10. ORGANISATION JUDICIAIRE DU CAMEROUN (Lois N°2006/015, N°2006/016, TCS, CJM 2017)
+  {
+    id: 'clause-org-competence-tpi-tgi',
+    stage: 'En-tête & Juridiction',
+    sourceFreq: 'Cours d’Organisation Judiciaire',
+    title: 'Compétence Matérielle TPI / TGI (Seuil 10.000.000 FCFA)',
+    text: '\n\nCompétence d’attribution (Loi N°2006/015 du 29 décembre 2006)\nAttendu qu’aux termes des dispositions légales régissant l’organisation judiciaire au Cameroun, la compétence matérielle entre le Tribunal de Première Instance (TPI) et le Tribunal de Grande Instance (TGI) est répartie en fonction du taux du litige fixé à dix millions (10 000 000) FCFA pour les demandes chiffrées en matière civile, commerciale et sociale, le TGI connaissant des actions excédant ce montant ainsi que des matières exclusives (état des personnes, successions, immobilier immatriculé, procédures collectives);'
+  },
+  {
+    id: 'clause-org-tcs-militaire',
+    stage: 'Au fond & Discussion',
+    sourceFreq: 'Cours d’Organisation Judiciaire',
+    title: 'Rappel de Compétence Spéciale (TCS & Tribunal Militaire)',
+    text: '\n\nSur la qualification et la compétence d’attribution rigoureuse\nAttendu que selon les lois applicables au Cameroun, le Tribunal Criminel Spécial (Loi N°2011/028 modifiée) connaît des détournements de biens publics et infractions connexes pour un préjudice supérieur ou égal à 50 000 000 FCFA, tandis que le Tribunal Militaire (Code de Justice Militaire 2017) connaît exclusivement des infractions militaires, de terrorisme et de sûreté de l’Etat dans le respect du principe de légalité des délits et des peines.'
+  },
+  {
+    id: 'clause-org-double-degre',
+    stage: 'En la forme',
+    sourceFreq: 'Cours d’Organisation Judiciaire',
+    title: 'Principe du Double Degré de Juridiction & Voies de Recours',
+    text: '\n\nSur le respect du principe fondamental du double degré de juridiction\nAttendu que la règle du double degré de juridiction, d’ordre public et garantie par les conventions internationales ratifiées par le Cameroun, interdit toute demande nouvelle en appel et garantit l’examen de l’affaire par une juridiction supérieure composée de magistrats plus gradés conformément au tableau de concordance et au statut de la magistrature.'
   }
 ];
 
