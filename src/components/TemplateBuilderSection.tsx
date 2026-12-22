@@ -35,7 +35,7 @@ import {
   normalizeCategory,
   replacePlaceholderNth,
 } from '../services/juriactFirestore';
-import { MarkdownActPreview } from '../utils/markdownActs';
+import { cleanLegalMarkup, hasRawMarkup, MarkdownActPreview } from '../utils/markdownActs';
 import { downloadWordDocument } from '../utils/wordExport';
 
 export interface SourceActItem {
@@ -683,7 +683,7 @@ export default function TemplateBuilderSection({
               .replace(/^--\s*page\s+\d+\s*--$/gim, '')
               .trim()
               .slice(0, 1200);
-            return `\n\n---\n### Variante structurée (Source ${idx + 2} · ${src.reference})\n\n${excerpt}`;
+            return `\n\nVariante structurée (Source ${idx + 2} · ${src.reference})\n\n${excerpt}`;
           })
           .join('');
         body += extraSections;
@@ -698,7 +698,7 @@ export default function TemplateBuilderSection({
         );
         if (endClauses.length > 0) {
           body +=
-            '\n\n---\n' +
+            '\n\n' +
             endClauses.map((c) => c.text.trim()).join('\n\n');
         }
       }
@@ -706,6 +706,7 @@ export default function TemplateBuilderSection({
       // Pure stage-by-stage construction from En-tête to Bordereau de pièces
       body = activeClauses.map((c) => c.text.trim()).join('\n\n');
     }
+    body = cleanLegalMarkup(body);
 
     const knownFieldCatalog: Record<string, Omit<FirestoreTemplateField, 'key'>> = {
       section_juridiction: { label: 'Section / Chambre', type: 'text', section: 'En-tête & Juridiction', placeholder: 'Ex. SOCIALE / CIVILE', required: true },
@@ -766,8 +767,8 @@ export default function TemplateBuilderSection({
       title:
         targetTitle.trim() ||
         (primary
-          ? `Modèle standard — ${primary.title.slice(0, 90)}`
-          : `Modèle standard multi-étapes (${activeClauses.length} clauses)`),
+          ? primary.title
+          : `Modèle multi-étapes (${activeClauses.length} clauses)`),
       category: targetCategory || (primary ? normalizeCategory(primary.category) : 'Cassation & Mémoires'),
       referenceCode: `MOD-${String(localTemplates.length + 1).padStart(3, '0')}`,
       description:
@@ -1966,6 +1967,21 @@ export default function TemplateBuilderSection({
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
+                          onClick={() =>
+                            onInstantiateAct(
+                              activeTemplate,
+                              fillValues,
+                              enabledClauses,
+                              renderedPreview
+                            )
+                          }
+                          className="bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Créer l’acte</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={async () => {
                             await downloadWordDocument({
                               title: activeTemplate.title,
@@ -2143,28 +2159,44 @@ export default function TemplateBuilderSection({
                   )}
 
                   <div>
-                    <div className="flex items-center justify-between mb-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                       <label className="text-xs font-medium text-slate-600">
-                        Corps du modèle standard (Markdown + {'{{variables}}'})
+                        Corps du modèle ({'{{variables}}'} prises en charge)
                       </label>
-                      {activeTemplate.storageOrigin !== 'cloud' && (
-                        <button
-                          type="button"
-                          onClick={handleAddFieldToActiveTemplate}
-                          className="text-xs font-medium text-[#1e3a8a] hover:underline"
-                        >
-                          + Ajouter une variable
-                        </button>
-                      )}
+                      <div className="flex items-center gap-3">
+                        {activeTemplate.storageOrigin !== 'cloud' && hasRawMarkup(activeTemplate.body) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateLocalTemplate(activeTemplate.id, {
+                                body: cleanLegalMarkup(activeTemplate.body),
+                              });
+                              onNotify('Symboles de mise en forme (#, *, balises) nettoyés.');
+                            }}
+                            className="text-xs font-medium text-emerald-700 hover:underline"
+                          >
+                            Nettoyer les symboles (#, *, balises)
+                          </button>
+                        )}
+                        {activeTemplate.storageOrigin !== 'cloud' && (
+                          <button
+                            type="button"
+                            onClick={handleAddFieldToActiveTemplate}
+                            className="text-xs font-medium text-[#1e3a8a] hover:underline"
+                          >
+                            + Ajouter une variable
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <textarea
                       rows={16}
                       disabled={activeTemplate.storageOrigin === 'cloud'}
-                      value={activeTemplate.body}
+                      value={hasRawMarkup(activeTemplate.body) ? cleanLegalMarkup(activeTemplate.body) : activeTemplate.body}
                       onChange={(e) =>
                         onUpdateLocalTemplate(activeTemplate.id, { body: e.target.value })
                       }
-                      className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg p-4 text-xs font-mono leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                      className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg p-4 text-sm font-sans leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
                     />
                   </div>
                 </div>

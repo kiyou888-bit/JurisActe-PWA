@@ -52,12 +52,45 @@ function cleanFileTitle(pathOrName: string): string {
     .trim();
 }
 
+export function hasRawMarkup(raw: string): boolean {
+  if (!raw) return false;
+  return /(^|\n)\s*#{1,6}\s|(^|\n)\s*>\s|\*\*|<\/?(?:u|sup|sub|b|i|strong|em|br)\b|`[^`\n]+`/im.test(
+    raw
+  );
+}
+
+export function cleanLegalMarkup(raw: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/^---\n[\s\S]*?\n---\n*/m, '')
+    .replace(/^--\s*page\s+\d+\s*--$/gim, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?(?:u|sup|sub|b|i|strong|em|span|p|div|font)(?:\s+[^>]*)?>/gi, '')
+    .split('\n')
+    .map((line) => {
+      let l = line.replace(/\s+$/, '');
+      if (/^\s*[-*_]{3,}\s*$/.test(l)) return '';
+      l = l.replace(/^\s*#{1,6}\s*/, '');
+      l = l.replace(/^\s*>\s?/, '');
+      l = l.replace(/^\s*\*\s+/, '- ');
+      l = l.replace(/\*\*([^*]+)\*\*/g, '$1');
+      l = l.replace(/__([^_]+)__/g, '$1');
+      l = l.replace(/\*([^*\n]+)\*/g, '$1');
+      l = l.replace(/`([^`\n]+)`/g, '$1');
+      l = l.replace(/\*\*/g, '');
+      l = l.replace(/`/g, '');
+      return l;
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function stripInlineFormatting(s: string): string {
   return s
     .replace(/^#{1,6}\s*/g, '')
-    .replace(/<\/?u>/gi, '')
-    .replace(/<\/?sup>/gi, '')
-    .replace(/<\/?sub>/gi, '')
+    .replace(/<\/?(?:u|sup|sub|b|i|strong|em)>/gi, '')
     .replace(/\*{1,3}|_{1,2}/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -464,15 +497,26 @@ export function parsedActToLocalAct(item: ParsedMarkdownAct, index: number, toda
     caseRef: item.pageRange ? `${cleanFileTitle(item.sourceFile)} · ${item.pageRange}` : 'Import Markdown',
     status: 'Brouillon',
     updatedAt: todayIso,
-    content: item.content,
+    content: cleanLegalMarkup(item.content),
   };
 }
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
-  const tokens = text.split(
-    /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\{\{[^}]+\}\}|\[[A-Za-zÀ-ÿ][^\]\n]{0,110}\](?!\())/g
+  const cleanedHtml = text
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/?(?:sup|sub|b|i|strong|em|span|p|div|font)(?:\s+[^>]*)?>/gi, '');
+
+  const tokens = cleanedHtml.split(
+    /(<u>[^<]+<\/u>|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\{\{[^}]+\}\}|\[[A-Za-zÀ-ÿ][^\]\n]{0,110}\](?!\())/gi
   );
   return tokens.map((token, i) => {
+    if (/^<u>/i.test(token) && /<\/u>$/i.test(token)) {
+      return (
+        <span key={i} className="underline">
+          {token.slice(3, -4)}
+        </span>
+      );
+    }
     if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
       return (
         <strong key={i} className="font-semibold text-slate-900">
@@ -504,7 +548,8 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
         </span>
       );
     }
-    return <React.Fragment key={i}>{token}</React.Fragment>;
+    const cleanText = token.replace(/<\/?u>/gi, '').replace(/\*\*/g, '');
+    return <React.Fragment key={i}>{cleanText}</React.Fragment>;
   });
 }
 
@@ -554,33 +599,30 @@ export function MarkdownActPreview({ content }: { content: string }) {
       return;
     }
 
-    if (trimmed.startsWith('### ')) {
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if (headingMatch) {
       flushList(`line-${idx}`);
-      elements.push(
-        <h3 key={`h3-${idx}`} className="text-sm font-bold text-slate-900 pt-2">
-          {renderInlineMarkdown(trimmed.slice(4))}
-        </h3>
-      );
-      return;
-    }
-
-    if (trimmed.startsWith('## ')) {
-      flushList(`line-${idx}`);
-      elements.push(
-        <h2 key={`h2-${idx}`} className="text-base font-bold text-[#1e3a8a] pt-3 pb-1 border-b border-slate-100">
-          {renderInlineMarkdown(trimmed.slice(3))}
-        </h2>
-      );
-      return;
-    }
-
-    if (trimmed.startsWith('# ')) {
-      flushList(`line-${idx}`);
-      elements.push(
-        <h1 key={`h1-${idx}`} className="text-lg font-bold text-slate-900 pt-1 pb-2">
-          {renderInlineMarkdown(trimmed.slice(2))}
-        </h1>
-      );
+      const level = headingMatch[1].length;
+      const text = headingMatch[2];
+      if (level === 1) {
+        elements.push(
+          <h1 key={`h1-${idx}`} className="text-lg font-bold text-slate-900 pt-1 pb-2">
+            {renderInlineMarkdown(text)}
+          </h1>
+        );
+      } else if (level === 2) {
+        elements.push(
+          <h2 key={`h2-${idx}`} className="text-base font-bold text-[#1e3a8a] pt-3 pb-1 border-b border-slate-100">
+            {renderInlineMarkdown(text)}
+          </h2>
+        );
+      } else {
+        elements.push(
+          <h3 key={`h3-${idx}`} className="text-sm font-bold text-slate-900 pt-2">
+            {renderInlineMarkdown(text)}
+          </h3>
+        );
+      }
       return;
     }
 
@@ -597,7 +639,50 @@ export function MarkdownActPreview({ content }: { content: string }) {
       return;
     }
 
-    const ulMatch = trimmed.match(/^[-*+]\s+(.+)$/);
+    // Clean plain-text legal structural headings & metadata lines
+    if (
+      idx === 0 &&
+      /^\d+\.\s+\S/.test(trimmed) &&
+      trimmed.length <= 220
+    ) {
+      flushList(`line-${idx}`);
+      elements.push(
+        <h1 key={`clean-h1-${idx}`} className="text-lg font-bold text-slate-900 pt-1 pb-2">
+          {renderInlineMarkdown(trimmed)}
+        </h1>
+      );
+      return;
+    }
+
+    if (/^(Forme sociale|Phase|Référence)\s*:/i.test(trimmed)) {
+      flushList(`line-${idx}`);
+      elements.push(
+        <div
+          key={`meta-${idx}`}
+          className="pl-3.5 py-1 text-xs font-medium text-slate-600 bg-slate-100/70 border-l-2 border-[#1e3a8a]/50 rounded-r"
+        >
+          {renderInlineMarkdown(trimmed)}
+        </div>
+      );
+      return;
+    }
+
+    if (
+      /^(PAR CES MOTIFS|DISPOSITIF|PLAISE [ÀA]|EN LA FORME|AU FOND|SOUS TOUTES R[ÉE]SERVES|BORDEREAU DES? PI[ÈE]CES|INVENTAIRE DES PI[ÈE]CES|ENTRE LES SOUSSIGN[ÉE]S|STATUTS|MANDAT|PROCURATION|ATTESTATION|ORDONNANCE|REQU[ÊE]TE|M[ÉE]MOIRE|PROC[ÈE]S-VERBAL)\b/i.test(
+        trimmed
+      ) &&
+      trimmed.length <= 100
+    ) {
+      flushList(`line-${idx}`);
+      elements.push(
+        <h2 key={`legal-h2-${idx}`} className="text-base font-bold text-[#1e3a8a] pt-3 pb-1 border-b border-slate-100">
+          {renderInlineMarkdown(trimmed)}
+        </h2>
+      );
+      return;
+    }
+
+    const ulMatch = trimmed.match(/^[-*+•]\s+(.+)$/);
     if (ulMatch) {
       if (!listBuffer || listBuffer.ordered) {
         flushList(`line-${idx}`);

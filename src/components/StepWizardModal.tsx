@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Check, ChevronRight, ChevronLeft, X, Sparkles, Plus, Copy, Download, FileText } from 'lucide-react';
 import { CLAUSE_STAGES, ClauseStage } from '../data/legalDefaults';
+import { cleanLegalMarkup } from '../utils/markdownActs';
 import { downloadWordDocument } from '../utils/wordExport';
 
 interface StepWizardModalProps {
@@ -25,7 +26,7 @@ export function StepWizardModal({
 
   useEffect(() => {
     if (act) {
-      setDraftContent(act.content || '');
+      setDraftContent(cleanLegalMarkup(act.content || ''));
     }
   }, [act, isOpen]);
 
@@ -39,9 +40,10 @@ export function StepWizardModal({
   );
 
   const handleApplyClause = (clauseText: string) => {
+    const cleanClause = cleanLegalMarkup(clauseText);
     setDraftContent((prev) => {
       const base = prev.trimEnd();
-      return base ? `${base}\n\n${clauseText.trim()}` : clauseText.trim();
+      return base ? `${base}\n\n${cleanClause}` : cleanClause;
     });
   };
 
@@ -190,7 +192,7 @@ export function StepWizardModal({
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                Corps de l’acte en cours de rédaction (Markdown) :
+                Corps de l’acte en cours de rédaction :
               </label>
               <span className="text-[11px] text-slate-400">
                 {draftContent.length} caractères · Modifiable à tout instant
@@ -201,7 +203,7 @@ export function StepWizardModal({
               value={draftContent}
               onChange={(e) => setDraftContent(e.target.value)}
               placeholder="Rédigez ou collez vos écritures ici..."
-              className="w-full bg-[#f8fafc] border border-slate-200 rounded-xl p-3.5 text-xs font-mono leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a] focus:bg-white"
+              className="w-full bg-[#f8fafc] border border-slate-200 rounded-xl p-3.5 text-sm font-sans leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a] focus:bg-white"
             />
           </div>
         </div>

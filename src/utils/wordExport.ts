@@ -42,6 +42,7 @@ function slugifyWordFilename(value: string): string {
 interface TextRunOptions {
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
   sizeHalfPt?: number;
   colorHex?: string;
   font?: string;
@@ -61,6 +62,9 @@ function buildTextRun(text: string, opts: TextRunOptions = {}): string {
   }
   if (opts.italic) {
     rPrParts.push('<w:i/>', '<w:iCs/>');
+  }
+  if (opts.underline) {
+    rPrParts.push('<w:u w:val="single"/>');
   }
   if (opts.colorHex) {
     rPrParts.push(`<w:color w:val="${opts.colorHex}"/>`);
@@ -97,18 +101,33 @@ function buildBracketAwareRuns(text: string, baseOpts: TextRunOptions): string {
  * Parses simple inline Markdown (**bold**, __bold__, *italic*, _italic_, `code`)
  * into OOXML <w:r> elements.
  */
-function parseInlineMarkdown(line: string, baseOpts: TextRunOptions = {}): string {
-  const pattern = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\n]+\*|`[^`\n]+`)/g;
+function parseInlineMarkdown(rawLine: string, baseOpts: TextRunOptions = {}): string {
+  const line = rawLine
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/?(?:sup|sub|b|i|strong|em|span|p|div|font)(?:\s+[^>]*)?>/gi, '');
+  const pattern = /(<u>[^<]+<\/u>|\*\*[^*]+\*\*|__[^_]+__|\*[^*\n]+\*|`[^`\n]+`)/gi;
   const segments: string[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
   while ((match = pattern.exec(line)) !== null) {
     if (match.index > lastIndex) {
-      segments.push(buildBracketAwareRuns(line.slice(lastIndex, match.index), baseOpts));
+      segments.push(
+        buildBracketAwareRuns(
+          line.slice(lastIndex, match.index).replace(/<\/?u>/gi, '').replace(/\*\*/g, ''),
+          baseOpts
+        )
+      );
     }
     const token = match[0];
-    if ((token.startsWith('**') && token.endsWith('**')) || (token.startsWith('__') && token.endsWith('__'))) {
+    if (/^<u>/i.test(token) && /<\/u>$/i.test(token)) {
+      segments.push(
+        buildBracketAwareRuns(token.slice(3, -4), {
+          ...baseOpts,
+          underline: true,
+        })
+      );
+    } else if ((token.startsWith('**') && token.endsWith('**')) || (token.startsWith('__') && token.endsWith('__'))) {
       segments.push(
         buildBracketAwareRuns(token.slice(2, -2), {
           ...baseOpts,
@@ -136,7 +155,12 @@ function parseInlineMarkdown(line: string, baseOpts: TextRunOptions = {}): strin
   }
 
   if (lastIndex < line.length) {
-    segments.push(buildBracketAwareRuns(line.slice(lastIndex), baseOpts));
+    segments.push(
+      buildBracketAwareRuns(
+        line.slice(lastIndex).replace(/<\/?u>/gi, '').replace(/\*\*/g, ''),
+        baseOpts
+      )
+    );
   }
 
   return segments.join('');
@@ -236,7 +260,7 @@ function buildDocumentBodyXml(content: string, lineTwips: number): string {
     }
 
     // Headings
-    const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
       const headingText = headingMatch[2].trim();

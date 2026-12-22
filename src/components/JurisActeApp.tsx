@@ -79,7 +79,9 @@ import {
   updateFirestoreAct
 } from '../services/juriactFirestore';
 import {
+  cleanLegalMarkup,
   extractMarkdownActsFromFiles,
+  hasRawMarkup,
   MarkdownActPreview,
   parsedActToLocalAct
 } from '../utils/markdownActs';
@@ -301,6 +303,10 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     category?: string | null;
     templateId?: string | null;
   }>({});
+  const [isNewActModalOpen, setIsNewActModalOpen] = useState(false);
+  const [newActModalCategory, setNewActModalCategory] = useState<string>('Toutes');
+  const [newActModalSearch, setNewActModalSearch] = useState('');
+  const [newActSelectedFormId, setNewActSelectedFormId] = useState<string>('');
 
   const loadOfflineDatasets = async (forceNetworkReload = false) => {
     setIsLoadingCompiled(true);
@@ -734,6 +740,66 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     });
   }, [allAvailableTemplates, categoryFilter, catFormSearch, customCategories]);
 
+  const newActModalForms = useMemo(() => {
+    const q = newActModalSearch.trim().toLowerCase();
+    return allAvailableTemplates.filter((t) => {
+      const cat = customCategories.includes(t.category) ? t.category : normalizeCategory(t.category);
+      let matchesCat = true;
+      if (newActModalCategory !== 'Toutes') {
+        if (newActModalCategory === 'Sociétés commerciales & GIE (OHADA)') {
+          matchesCat =
+            t.id.startsWith('ohada_soc_') ||
+            cat === 'Sociétés commerciales & GIE (OHADA)' ||
+            cat.startsWith('OHADA — ');
+        } else {
+          matchesCat = cat === newActModalCategory;
+        }
+      }
+      if (!matchesCat) return false;
+      if (!q) return true;
+      return (
+        t.title.toLowerCase().includes(q) ||
+        t.referenceCode.toLowerCase().includes(q) ||
+        cat.toLowerCase().includes(q)
+      );
+    });
+  }, [allAvailableTemplates, newActModalCategory, newActModalSearch, customCategories]);
+
+  const selectedFormForNewAct = useMemo(
+    () =>
+      newActModalForms.find((t) => t.id === newActSelectedFormId) ||
+      newActModalForms[0] ||
+      allAvailableTemplates[0] ||
+      null,
+    [newActModalForms, newActSelectedFormId, allAvailableTemplates]
+  );
+
+  const openNewActModal = (initialCategory?: string) => {
+    const targetCat =
+      initialCategory && initialCategory !== 'Toutes'
+        ? initialCategory
+        : categoryFilter !== 'Toutes'
+          ? categoryFilter
+          : 'Toutes';
+    setNewActModalCategory(targetCat);
+    setNewActModalSearch('');
+    const firstMatch =
+      allAvailableTemplates.find((t) => {
+        if (targetCat === 'Toutes') return true;
+        const cat = customCategories.includes(t.category) ? t.category : normalizeCategory(t.category);
+        if (targetCat === 'Sociétés commerciales & GIE (OHADA)') {
+          return (
+            t.id.startsWith('ohada_soc_') ||
+            cat === 'Sociétés commerciales & GIE (OHADA)' ||
+            cat.startsWith('OHADA — ')
+          );
+        }
+        return cat === targetCat;
+      }) || allAvailableTemplates[0];
+    setNewActSelectedFormId(firstMatch?.id || '');
+    setIsNewActModalOpen(true);
+  };
+
   const filteredActs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return displayedActs.filter((a) => {
@@ -831,32 +897,40 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   }, [cloudClauses]);
 
   const handleCreateAct = async (fromTemplate?: FirestoreTemplate) => {
+    const resolvedTemplate = fromTemplate || formsForActiveCategory[0] || allAvailableTemplates[0];
     const num = String((firebaseUser ? cloudActs.length : localActs.length) + 1).padStart(3, '0');
     const fallbackCategory = categoryFilter !== 'Toutes' ? categoryFilter : 'Contrats & Autre';
+    const actTitle = resolvedTemplate ? resolvedTemplate.title : `Acte — ${fallbackCategory}`;
+    const actCategory = resolvedTemplate?.category || fallbackCategory;
+    const actReference = resolvedTemplate
+      ? `${resolvedTemplate.referenceCode}-${num}`
+      : `ACT-2026-${num}`;
+    const actBody = resolvedTemplate
+      ? cleanLegalMarkup(resolvedTemplate.body)
+      : `${actTitle}\n\nRéférence : ${actReference}\nCatégorie : ${actCategory}\n\nEntre les soussignés / À l'attention de :\n\nEXPOSÉ DES FAITS :\n\nDISPOSITIF :\n\nFait le ${formatDateFr(todayIso)}.`;
+
     if (firebaseUser) {
       try {
         const created = await createFirestoreAct(firebaseUser.uid, {
-          templateId: fromTemplate?.id || 'custom',
-          templateTitle: fromTemplate?.title || 'Acte personnalisé',
-          title: fromTemplate ? `${fromTemplate.title}` : 'Nouvel acte juridique',
-          reference: fromTemplate ? `${fromTemplate.referenceCode}-${num}` : `ACT-2026-${num}`,
-          category: fromTemplate?.category || fallbackCategory,
+          templateId: resolvedTemplate?.id || 'custom',
+          templateTitle: resolvedTemplate?.title || actTitle,
+          title: actTitle,
+          reference: actReference,
+          category: actCategory,
           partySummary: 'Parties à renseigner',
           status: 'draft',
           values: {},
-          enabledClauses: (fromTemplate?.optionalClauses || [])
+          enabledClauses: (resolvedTemplate?.optionalClauses || [])
             .filter((c) => c.defaultEnabled)
             .map((c) => c.key),
-          customContent: fromTemplate
-            ? fromTemplate.body
-            : `ACTE JURIDIQUE — RÉF. ACT-2026-${num}\n\nEntre les soussignés / À l'attention de :\n\nEXPOSÉ DES FAITS :\n\nDISPOSITIF :\n\nFait le ${formatDateFr(todayIso)}.`,
-          isCustomContent: !fromTemplate,
+          customContent: actBody,
+          isCustomContent: !resolvedTemplate,
         });
         setCloudActs((prev) => [created, ...prev]);
         setSelectedActId(created.id);
         setSection('acts');
         setActViewMode('edit');
-        notify('Acte créé et enregistré sur JuriAct.');
+        notify(`Acte « ${actTitle} » créé et enregistré sur JuriAct.`);
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Erreur lors de la création.');
       }
@@ -865,22 +939,22 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
     const created: LegalAct = {
       id: `act-${Date.now()}`,
-      reference: fromTemplate ? `${fromTemplate.referenceCode}-${num}` : `ACT-2026-${num}`,
-      title: fromTemplate ? fromTemplate.title : 'Nouvel acte juridique',
-      category: fromTemplate?.category || fallbackCategory,
+      reference: actReference,
+      title: actTitle,
+      category: actCategory,
       client: 'Client à renseigner',
-      caseRef: fromTemplate ? `Formulaire ${fromTemplate.referenceCode}` : cases[0]?.reference || 'DOS-2026-001',
+      caseRef: resolvedTemplate
+        ? `Formulaire ${resolvedTemplate.referenceCode}`
+        : cases[0]?.reference || 'DOS-2026-001',
       status: 'Brouillon',
       updatedAt: todayIso,
-      content: fromTemplate
-        ? fromTemplate.body
-        : `ACTE JURIDIQUE — RÉF. ACT-2026-${num}\n\nEntre les soussignés / À l'attention de :\n\nEXPOSÉ DES FAITS :\n\nDISPOSITIF :\n\nFait le ${formatDateFr(todayIso)}.`,
+      content: actBody,
     };
     setLocalActs((prev) => [created, ...prev]);
     setSelectedActId(created.id);
     setSection('acts');
     setActViewMode('edit');
-    notify(fromTemplate ? `Acte créé depuis « ${fromTemplate.title} ».` : 'Nouvel acte enregistré localement.');
+    notify(`Acte « ${actTitle} » créé.`);
   };
 
   const handleEditActField = (
@@ -1438,6 +1512,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
           values.patronyme ||
           'Parties à renseigner';
 
+    const cleanRendered = cleanLegalMarkup(renderedContent);
     if (firebaseUser) {
       try {
         const created = await createFirestoreAct(firebaseUser.uid, {
@@ -1450,7 +1525,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
           status: 'draft',
           values,
           enabledClauses,
-          customContent: renderedContent,
+          customContent: cleanRendered,
           isCustomContent: true,
         });
         setCloudActs((prev) => [created, ...prev]);
@@ -1473,7 +1548,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       caseRef: `Modèle ${tpl.referenceCode}`,
       status: 'Brouillon',
       updatedAt: todayIso,
-      content: renderedContent,
+      content: cleanRendered,
     };
     setLocalActs((prev) => [created, ...prev]);
     setSelectedActId(created.id);
@@ -1512,7 +1587,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     if (section === 'cases') return { label: 'Nouveau dossier', onClick: handleCreateCase };
     if (section === 'builder') return { label: 'Actes sources', onClick: () => setSection('acts') };
     if (section === 'guide') return { label: 'Lancer l’assistant', onClick: () => setIsWizardOpen(true) };
-    return { label: 'Nouvel acte', onClick: () => handleCreateAct() };
+    return { label: 'Nouvel acte', onClick: () => openNewActModal() };
   };
 
   const primaryCta = primaryCreateAction();
@@ -2367,10 +2442,10 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                           <span>Aucun formulaire prédéfini dans cette catégorie.</span>
                           <button
                             type="button"
-                            onClick={() => handleCreateAct()}
+                            onClick={() => openNewActModal(categoryFilter)}
                             className="text-[#1e3a8a] font-semibold hover:underline"
                           >
-                            + Créer un acte dans « {categoryFilter} »
+                            + Choisir un intitulé de formulaire pour « {categoryFilter} »
                           </button>
                         </div>
                       ) : (
@@ -2462,7 +2537,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleCreateAct()}
+                          onClick={() => openNewActModal()}
                           className="bg-[#1e3a8a] text-white px-4 py-2 rounded-lg text-xs font-medium"
                         >
                           Créer un acte
@@ -2529,7 +2604,14 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                           <div className="inline-flex items-center border border-slate-200 rounded-lg p-0.5 bg-[#f8fafc]">
                             <button
                               type="button"
-                              onClick={() => setActViewMode('edit')}
+                              onClick={() => {
+                                if (!selectedAct.isLockedFinal && hasRawMarkup(selectedAct.content)) {
+                                  handleEditActField(selectedAct.id, {
+                                    content: cleanLegalMarkup(selectedAct.content),
+                                  });
+                                }
+                                setActViewMode('edit');
+                              }}
                               className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 whitespace-nowrap ${
                                 actViewMode === 'edit'
                                   ? 'bg-white text-slate-900 shadow-xs'
@@ -2650,17 +2732,64 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="sm:col-span-2">
-                          <label className="no-print block text-xs font-medium text-slate-600 mb-1">
-                            Intitulé de l’acte
+                        <div className="sm:col-span-2 space-y-2">
+                          <label className="no-print block text-xs font-medium text-slate-600">
+                            Intitulé de l’acte (conforme aux formulaires)
                           </label>
                           <input
                             type="text"
+                            list="formulary-act-titles"
                             disabled={selectedAct.isLockedFinal}
                             value={selectedAct.title}
                             onChange={(e) => handleEditActField(selectedAct.id, { title: e.target.value })}
                             className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg px-3.5 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
                           />
+                          {!selectedAct.isLockedFinal && (
+                            <div className="no-print flex flex-col sm:flex-row sm:items-center gap-2">
+                              <select
+                                value=""
+                                onChange={(e) => {
+                                  const pickedId = e.target.value;
+                                  if (!pickedId) return;
+                                  const tpl = allAvailableTemplates.find((t) => t.id === pickedId);
+                                  if (tpl) {
+                                    handleEditActField(selectedAct.id, {
+                                      title: tpl.title,
+                                      category: tpl.category,
+                                    });
+                                    notify(`Intitulé aligné sur le formulaire « ${tpl.title} ».`);
+                                  }
+                                }}
+                                className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
+                              >
+                                <option value="">
+                                  Appliquer un intitulé officiel des formulaires ({selectedAct.category})...
+                                </option>
+                                {(() => {
+                                  const actCat = customCategories.includes(selectedAct.category)
+                                    ? selectedAct.category
+                                    : normalizeCategory(selectedAct.category);
+                                  const sameCat = allAvailableTemplates.filter((t) => {
+                                    const tCat = customCategories.includes(t.category)
+                                      ? t.category
+                                      : normalizeCategory(t.category);
+                                    return tCat === actCat;
+                                  });
+                                  const list = sameCat.length > 0 ? sameCat : allAvailableTemplates.slice(0, 120);
+                                  return list.slice(0, 200).map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                      {t.referenceCode} — {t.title}
+                                    </option>
+                                  ));
+                                })()}
+                              </select>
+                            </div>
+                          )}
+                          <datalist id="formulary-act-titles">
+                            {allAvailableTemplates.slice(0, 500).map((t) => (
+                              <option key={t.id} value={t.title} />
+                            ))}
+                          </datalist>
                         </div>
                         <div>
                           <label className="no-print block text-xs font-medium text-slate-600 mb-1">
@@ -2824,9 +2953,25 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       {/* Step-by-Step Wizard Modal is mounted globally at bottom of JurisActeApp */}
 
                       <div>
-                        <label className="no-print block text-xs font-medium text-slate-600 mb-1">
-                          {actViewMode === 'preview' ? 'Aperçu mis en forme (Markdown)' : 'Corps de l’acte (Markdown pris en charge)'}
-                        </label>
+                        <div className="no-print flex items-center justify-between gap-2 mb-1">
+                          <label className="block text-xs font-medium text-slate-600">
+                            {actViewMode === 'preview' ? 'Aperçu mis en forme' : 'Corps de l’acte'}
+                          </label>
+                          {actViewMode === 'edit' && !selectedAct.isLockedFinal && hasRawMarkup(selectedAct.content) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleEditActField(selectedAct.id, {
+                                  content: cleanLegalMarkup(selectedAct.content),
+                                });
+                                notify('Symboles de mise en forme (#, *, balises) nettoyés.');
+                              }}
+                              className="text-xs font-medium text-[#1e3a8a] hover:underline"
+                            >
+                              Nettoyer la mise en forme
+                            </button>
+                          )}
+                        </div>
                         {actViewMode === 'preview' ? (
                           <div className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg p-5 min-h-[340px] print:bg-white print:border-0 print:p-0">
                             <MarkdownActPreview content={selectedAct.content} />
@@ -2835,9 +2980,13 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                           <textarea
                             rows={15}
                             disabled={selectedAct.isLockedFinal}
-                            value={selectedAct.content}
+                            value={
+                              hasRawMarkup(selectedAct.content)
+                                ? cleanLegalMarkup(selectedAct.content)
+                                : selectedAct.content
+                            }
                             onChange={(e) => handleEditActField(selectedAct.id, { content: e.target.value })}
-                            className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg p-4 text-sm font-mono leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                            className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg p-4 text-sm font-sans leading-relaxed text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
                           />
                         )}
                       </div>
@@ -3693,6 +3842,182 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
             >
               Fermer
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* New Act from Formulary Titles Modal */}
+      {isNewActModalOpen && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-2xl rounded-xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-[#f8fafc]">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Créer un nouvel acte d’après les formulaires
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Les nouveaux actes reprennent exactement les intitulés des actes des formulaires.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsNewActModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70"
+                aria-label="Fermer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Catégorie d’actes
+                  </label>
+                  <select
+                    value={newActModalCategory}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setNewActModalCategory(nextCat);
+                      const firstInCat = allAvailableTemplates.find((t) => {
+                        if (nextCat === 'Toutes') return true;
+                        const cat = customCategories.includes(t.category)
+                          ? t.category
+                          : normalizeCategory(t.category);
+                        if (nextCat === 'Sociétés commerciales & GIE (OHADA)') {
+                          return (
+                            t.id.startsWith('ohada_soc_') ||
+                            cat === 'Sociétés commerciales & GIE (OHADA)' ||
+                            cat.startsWith('OHADA — ')
+                          );
+                        }
+                        return cat === nextCat;
+                      });
+                      setNewActSelectedFormId(firstInCat?.id || '');
+                    }}
+                    className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
+                  >
+                    <option value="Toutes">Toutes les catégories ({allAvailableTemplates.length})</option>
+                    {allCategoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat} ({formCategoryCounts.get(cat) || 0} form.)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Rechercher un intitulé de formulaire
+                  </label>
+                  <div className="relative">
+                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={newActModalSearch}
+                      onChange={(e) => setNewActModalSearch(e.target.value)}
+                      placeholder="Ex. statuts, SARL, assemblée, requête..."
+                      className="w-full bg-[#f8fafc] border border-slate-200 rounded-lg pl-8 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1e3a8a]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>Intitulés disponibles ({newActModalForms.length} formulaire(s))</span>
+                  {newActModalForms.length > 80 && (
+                    <span>Affichage des 80 premiers — affinez via la recherche</span>
+                  )}
+                </div>
+                <div className="border border-slate-200 rounded-lg divide-y divide-slate-200 max-h-64 overflow-y-auto">
+                  {newActModalForms.length === 0 ? (
+                    <div className="p-4 text-xs text-slate-500 text-center">
+                      Aucun formulaire trouvé dans cette catégorie.
+                    </div>
+                  ) : (
+                    newActModalForms.slice(0, 80).map((tpl) => {
+                      const active = selectedFormForNewAct?.id === tpl.id;
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => setNewActSelectedFormId(tpl.id)}
+                          className={`w-full text-left px-3.5 py-2.5 transition-colors flex items-start justify-between gap-3 ${
+                            active ? 'bg-blue-50/90 border-l-4 border-l-[#1e3a8a]' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 leading-snug">
+                              {tpl.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                              {tpl.referenceCode} · {tpl.category}
+                            </div>
+                          </div>
+                          {active && (
+                            <CheckCircle2 className="h-4 w-4 text-[#1e3a8a] shrink-0 mt-0.5" />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {selectedFormForNewAct && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#1e3a8a]">
+                    Intitulé du nouvel acte
+                  </div>
+                  <div className="text-sm font-bold text-slate-900">
+                    {selectedFormForNewAct.title}
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    Catégorie : {selectedFormForNewAct.category} · Réf. {selectedFormForNewAct.referenceCode}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-[#f8fafc] flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsNewActModalOpen(false)}
+                className="border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 px-3.5 py-2 rounded-lg text-xs font-medium"
+              >
+                Annuler
+              </button>
+              {selectedFormForNewAct && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsNewActModalOpen(false);
+                      setBuilderPreselect({
+                        category: selectedFormForNewAct.category,
+                        templateId: selectedFormForNewAct.id,
+                      });
+                      setSection('builder');
+                    }}
+                    className="border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#1e3a8a] px-3.5 py-2 rounded-lg text-xs font-semibold"
+                  >
+                    Remplir le formulaire
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsNewActModalOpen(false);
+                      handleCreateAct(selectedFormForNewAct);
+                    }}
+                    className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Créer l’acte avec cet intitulé</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

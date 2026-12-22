@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export const OFFLINE_CACHE_VERSION = 'v12';
+export const OFFLINE_CACHE_VERSION = 'v14';
 export const OFFLINE_CACHE_NAME = `jurisacte-pwa-${OFFLINE_CACHE_VERSION}`;
 
 export interface OfflineCacheStatus {
