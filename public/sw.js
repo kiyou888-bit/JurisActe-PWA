@@ -1,12 +1,15 @@
 /**
- * Service Worker for JurisActe Legal Suite (Version v9)
+ * Service Worker for JurisActe Legal Suite (Version v12)
  * - Complete offline resilience for 487 procedural acts, 487 anonymized standard models, and 460 OHADA corporate templates.
+ * - Precaches built Vite JS/CSS bundles + HTML shell + JSON databases + icons.
  * - Stale-While-Revalidate for offline JSON datasets with safe offline fallback.
  * - Network-first with cached index.html fallback for navigation.
  * - Explicit UPDATE_CACHE message support for runtime JS/CSS bundle & dataset refresh.
  */
 
-const CACHE_NAME = 'jurisacte-pwa-v9';
+const CACHE_NAME = 'jurisacte-pwa-v12';
+
+const BUILD_ASSETS = [];
 
 const CORE_ASSETS = [
   './',
@@ -21,9 +24,40 @@ const CORE_ASSETS = [
   './pwa-maskable-512x512.png'
 ];
 
+async function discoverAndCacheShell(cache, cacheMode = 'no-cache') {
+  const discovered = [];
+  try {
+    const indexRes = await fetch('./index.html', { cache: cacheMode });
+    if (indexRes && indexRes.ok) {
+      await cache.put('./index.html', indexRes.clone());
+      await cache.put('./', indexRes.clone());
+      const html = await indexRes.text();
+      const matches = html.matchAll(/(?:src|href)=["']([^"']+)["']/gi);
+      for (const m of matches) {
+        const raw = m[1];
+        if (
+          raw &&
+          !raw.startsWith('http://') &&
+          !raw.startsWith('https://') &&
+          !raw.startsWith('data:') &&
+          !raw.startsWith('#')
+        ) {
+          if (raw.endsWith('.js') || raw.endsWith('.css') || raw.endsWith('.tsx')) {
+            discovered.push(raw.startsWith('/') ? `.${raw}` : raw);
+          }
+        }
+      }
+    }
+  } catch {
+    // Offline during SW update check
+  }
+  return discovered;
+}
+
 async function cacheUrls(urls, cacheMode = 'no-cache') {
   const cache = await caches.open(CACHE_NAME);
-  const uniqueUrls = Array.from(new Set(urls.filter(Boolean)));
+  const discovered = await discoverAndCacheShell(cache, cacheMode);
+  const uniqueUrls = Array.from(new Set([...urls, ...BUILD_ASSETS, ...discovered].filter(Boolean)));
   const results = await Promise.allSettled(
     uniqueUrls.map(async (asset) => {
       const res = await fetch(asset, { cache: cacheMode });
@@ -120,6 +154,9 @@ self.addEventListener('fetch', (event) => {
           (await cache.match(event.request)) ||
           (await caches.match(event.request, { ignoreSearch: true }));
 
+        const forceNetwork =
+          event.request.cache === 'reload' || event.request.cache === 'no-store';
+
         const networkPromise = fetch(event.request)
           .then((networkResponse) => {
             if (networkResponse && networkResponse.status === 200) {
@@ -129,13 +166,17 @@ self.addEventListener('fetch', (event) => {
           })
           .catch(() => null);
 
-        if (cachedResponse) {
+        if (forceNetwork) {
+          const fresh = await networkPromise;
+          if (fresh) return fresh;
+          if (cachedResponse) return cachedResponse;
+        } else if (cachedResponse) {
           event.waitUntil(networkPromise);
           return cachedResponse;
+        } else {
+          const fresh = await networkPromise;
+          if (fresh) return fresh;
         }
-
-        const fresh = await networkPromise;
-        if (fresh) return fresh;
 
         return new Response('[]', {
           status: 503,
@@ -155,9 +196,11 @@ self.addEventListener('fetch', (event) => {
           if (response && response.status === 200) {
             const clone = response.clone();
             const indexClone = response.clone();
+            const rootClone = response.clone();
             caches.open(CACHE_NAME).then((cache) => {
               cache.put(event.request, clone);
               cache.put('./index.html', indexClone);
+              cache.put('./', rootClone);
             });
           }
           return response;

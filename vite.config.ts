@@ -26,6 +26,22 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+
+          // Inject built hashed JS/CSS bundle paths into dist/sw.js for full offline precaching
+          const swDest = path.resolve(distDir, 'sw.js');
+          const builtAssetsDir = path.resolve(distDir, 'assets');
+          if (fs.existsSync(swDest) && fs.existsSync(builtAssetsDir)) {
+            const bundleAssets = fs
+              .readdirSync(builtAssetsDir)
+              .filter((f) => /\.(js|css)$/i.test(f))
+              .map((f) => `./assets/${f}`);
+            const swContent = fs.readFileSync(swDest, 'utf-8');
+            const updatedSw = swContent.replace(
+              /const BUILD_ASSETS = \[\];/,
+              `const BUILD_ASSETS = ${JSON.stringify(bundleAssets)};`
+            );
+            fs.writeFileSync(swDest, updatedSw, 'utf-8');
+          }
         },
       },
     ],

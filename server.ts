@@ -144,6 +144,15 @@ Return a valid JSON object with the following fields:
         'Administratif & Foncier',
         'Social & Travail',
         'Cassation & Mémoires',
+        'Sociétés commerciales & GIE (OHADA)',
+        'OHADA — Statuts & Modifications',
+        'OHADA — Formalités RCCM & Immatriculation',
+        'OHADA — Capital, Apports & Financement',
+        'OHADA — Assemblées générales & Décisions',
+        'OHADA — Direction, Gérance & Commissariat',
+        'OHADA — Cessions, Agréments & Nantissements',
+        'OHADA — Transformations & Dissolution',
+        'OHADA — Mandats, Fiches & Actes préparatoires',
         'Contrats & Autre',
       ];
 

@@ -15,6 +15,17 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 
+export const OHADA_ACT_CATEGORIES = [
+  'OHADA — Statuts & Modifications',
+  'OHADA — Formalités RCCM & Immatriculation',
+  'OHADA — Capital, Apports & Financement',
+  'OHADA — Assemblées générales & Décisions',
+  'OHADA — Direction, Gérance & Commissariat',
+  'OHADA — Cessions, Agréments & Nantissements',
+  'OHADA — Transformations & Dissolution',
+  'OHADA — Mandats, Fiches & Actes préparatoires',
+] as const;
+
 export const JURIACT_CATEGORIES = [
   'Actes préalables',
   'OHADA & Recouvrement',
@@ -24,6 +35,7 @@ export const JURIACT_CATEGORIES = [
   'Social & Travail',
   'Cassation & Mémoires',
   'Sociétés commerciales & GIE (OHADA)',
+  ...OHADA_ACT_CATEGORIES,
   'Contrats & Autre',
 ] as const;
 

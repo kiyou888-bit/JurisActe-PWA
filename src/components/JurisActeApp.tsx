@@ -53,6 +53,7 @@ import {
   useOnlineStatus,
   usePWAInstall,
   forceUpdateOfflineCache,
+  ensureOfflineCacheSynced,
   getOfflineCacheStatus,
   OFFLINE_CACHE_NAME,
   OFFLINE_CACHE_VERSION,
@@ -71,6 +72,7 @@ import {
   FirestoreClause,
   FirestoreTemplate,
   JURIACT_CATEGORIES,
+  OHADA_ACT_CATEGORIES,
   loadJuriActWorkspace,
   normalizeCategory,
   renderActText,
@@ -102,6 +104,7 @@ const STORAGE_KEYS = {
   standardTemplates: 'jurisacte_standard_templates_v1',
   templateOverrides: 'jurisacte_template_overrides_v1',
   templateDeleted: 'jurisacte_template_deleted_v1',
+  customCategories: 'jurisacte_custom_categories_v1',
 };
 
 function loadStored<T>(key: string, fallback: T): T {
@@ -114,9 +117,13 @@ function loadStored<T>(key: string, fallback: T): T {
   }
 }
 
-async function fetchJsonWithOfflineCache<T>(url: string, fallback: T): Promise<T> {
+async function fetchJsonWithOfflineCache<T>(
+  url: string,
+  fallback: T,
+  forceNetworkReload = false
+): Promise<T> {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, forceNetworkReload ? { cache: 'reload' } : undefined);
     if (res.ok) {
       if (typeof window !== 'undefined' && 'caches' in window) {
         const clone = res.clone();
@@ -284,14 +291,36 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [isUpdatingOffline, setIsUpdatingOffline] = useState(false);
   const [offlineCacheStatus, setOfflineCacheStatus] = useState<OfflineCacheStatus | null>(null);
+  const [customCategories, setCustomCategories] = useState<string[]>(() =>
+    loadStored<string[]>(STORAGE_KEYS.customCategories, [])
+  );
+  const [newActCategoryName, setNewActCategoryName] = useState('');
+  const [showActCategoriesPanel, setShowActCategoriesPanel] = useState(true);
+  const [catFormSearch, setCatFormSearch] = useState('');
+  const [builderPreselect, setBuilderPreselect] = useState<{
+    category?: string | null;
+    templateId?: string | null;
+  }>({});
 
-  const loadOfflineDatasets = async () => {
+  const loadOfflineDatasets = async (forceNetworkReload = false) => {
     setIsLoadingCompiled(true);
     try {
       const [compiledData, stdItems, ohadaItems] = await Promise.all([
-        fetchJsonWithOfflineCache<CompiledLibraryAct[]>('./data/compiled-acts.json', []),
-        fetchJsonWithOfflineCache<StandardTemplate[]>('./data/standard-templates-490.json', []),
-        fetchJsonWithOfflineCache<StandardTemplate[]>('./data/ohada-societes-templates.json', []),
+        fetchJsonWithOfflineCache<CompiledLibraryAct[]>(
+          './data/compiled-acts.json',
+          [],
+          forceNetworkReload
+        ),
+        fetchJsonWithOfflineCache<StandardTemplate[]>(
+          './data/standard-templates-490.json',
+          [],
+          forceNetworkReload
+        ),
+        fetchJsonWithOfflineCache<StandardTemplate[]>(
+          './data/ohada-societes-templates.json',
+          [],
+          forceNetworkReload
+        ),
       ]);
       if (Array.isArray(compiledData)) {
         setCompiledActs(compiledData);
@@ -311,8 +340,8 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     try {
       const res = await forceUpdateOfflineCache();
       setOfflineCacheStatus(res.status);
-      if (res.success && (compiledActs.length === 0 || systemTemplates.length === 0)) {
-        await loadOfflineDatasets();
+      if (res.success) {
+        await loadOfflineDatasets(true);
       }
       notify(res.message);
     } catch {
@@ -401,7 +430,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
   }, []);
 
   useEffect(() => {
-    getOfflineCacheStatus().then(setOfflineCacheStatus).catch(() => {});
+    if (isOnline) {
+      ensureOfflineCacheSynced().then(setOfflineCacheStatus).catch(() => {});
+    } else {
+      getOfflineCacheStatus().then(setOfflineCacheStatus).catch(() => {});
+    }
   }, [isOnline]);
 
   const { standardTemplatesCount, ohadaTemplatesCount } = useMemo(() => {
@@ -463,6 +496,30 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
       // Ignore quota errors
     }
   }, [contracts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.customCategories, JSON.stringify(customCategories));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [customCategories]);
+
+  const allCategoryOptions = useMemo(
+    () => Array.from(new Set<string>([...JURIACT_CATEGORIES, ...customCategories])),
+    [customCategories]
+  );
+
+  const handleAddCustomCategory = (rawName: string) => {
+    const clean = rawName.trim().slice(0, 80);
+    if (!clean) return;
+    if (allCategoryOptions.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      notify(`La catégorie « ${clean} » existe déjà.`);
+      return;
+    }
+    setCustomCategories((prev) => [...prev, clean]);
+    notify(`Catégorie d’actes « ${clean} » créée.`);
+  };
 
   useEffect(() => {
     try {
@@ -612,12 +669,87 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
     [cases, selectedCaseId]
   );
 
+  const actCategoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    let ohadaUmbrella = 0;
+    for (const a of displayedActs) {
+      const cat = customCategories.includes(a.category) ? a.category : normalizeCategory(a.category);
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+      if (cat === 'Sociétés commerciales & GIE (OHADA)' || cat.startsWith('OHADA — ')) {
+        ohadaUmbrella += 1;
+      }
+    }
+    if (ohadaUmbrella > 0) {
+      counts.set('Sociétés commerciales & GIE (OHADA)', ohadaUmbrella);
+    }
+    return counts;
+  }, [displayedActs, customCategories]);
+
+  const allAvailableTemplates = useMemo(
+    () => [...localTemplates, ...cloudTemplates],
+    [localTemplates, cloudTemplates]
+  );
+
+  const formCategoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    let ohadaUmbrella = 0;
+    for (const t of allAvailableTemplates) {
+      const cat = customCategories.includes(t.category) ? t.category : normalizeCategory(t.category);
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+      if (
+        t.id.startsWith('ohada_soc_') ||
+        cat === 'Sociétés commerciales & GIE (OHADA)' ||
+        cat.startsWith('OHADA — ')
+      ) {
+        ohadaUmbrella += 1;
+      }
+    }
+    if (ohadaUmbrella > 0) {
+      counts.set('Sociétés commerciales & GIE (OHADA)', ohadaUmbrella);
+    }
+    return counts;
+  }, [allAvailableTemplates, customCategories]);
+
+  const formsForActiveCategory = useMemo(() => {
+    if (categoryFilter === 'Toutes') return [] as FirestoreTemplate[];
+    const q = catFormSearch.trim().toLowerCase();
+    return allAvailableTemplates.filter((t) => {
+      const cat = customCategories.includes(t.category) ? t.category : normalizeCategory(t.category);
+      let matchesCat = false;
+      if (categoryFilter === 'Sociétés commerciales & GIE (OHADA)') {
+        matchesCat =
+          t.id.startsWith('ohada_soc_') ||
+          cat === 'Sociétés commerciales & GIE (OHADA)' ||
+          cat.startsWith('OHADA — ');
+      } else {
+        matchesCat = cat === categoryFilter;
+      }
+      if (!matchesCat) return false;
+      if (!q) return true;
+      return (
+        t.title.toLowerCase().includes(q) ||
+        t.referenceCode.toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q)
+      );
+    });
+  }, [allAvailableTemplates, categoryFilter, catFormSearch, customCategories]);
+
   const filteredActs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return displayedActs.filter((a) => {
       const matchesStatus = statusFilter === 'Tous' || a.status === statusFilter;
-      const matchesCategory =
-        categoryFilter === 'Toutes' || normalizeCategory(a.category) === categoryFilter;
+      let matchesCategory = true;
+      if (categoryFilter !== 'Toutes') {
+        const resolved = customCategories.includes(a.category)
+          ? a.category
+          : normalizeCategory(a.category);
+        if (categoryFilter === 'Sociétés commerciales & GIE (OHADA)') {
+          matchesCategory =
+            resolved === 'Sociétés commerciales & GIE (OHADA)' || resolved.startsWith('OHADA — ');
+        } else {
+          matchesCategory = resolved === categoryFilter;
+        }
+      }
       const matchesSource =
         sourceFilter === 'all' ||
         (sourceFilter === 'cloud' && a.source === 'cloud') ||
@@ -635,7 +767,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
         a.content.toLowerCase().includes(q)
       );
     });
-  }, [displayedActs, searchQuery, statusFilter, categoryFilter, sourceFilter]);
+  }, [displayedActs, searchQuery, statusFilter, categoryFilter, sourceFilter, customCategories]);
 
   const selectedAct = useMemo(
     () =>
@@ -700,6 +832,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
   const handleCreateAct = async (fromTemplate?: FirestoreTemplate) => {
     const num = String((firebaseUser ? cloudActs.length : localActs.length) + 1).padStart(3, '0');
+    const fallbackCategory = categoryFilter !== 'Toutes' ? categoryFilter : 'Contrats & Autre';
     if (firebaseUser) {
       try {
         const created = await createFirestoreAct(firebaseUser.uid, {
@@ -707,7 +840,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
           templateTitle: fromTemplate?.title || 'Acte personnalisé',
           title: fromTemplate ? `${fromTemplate.title}` : 'Nouvel acte juridique',
           reference: fromTemplate ? `${fromTemplate.referenceCode}-${num}` : `ACT-2026-${num}`,
-          category: fromTemplate?.category || 'Contrats & Autre',
+          category: fromTemplate?.category || fallbackCategory,
           partySummary: 'Parties à renseigner',
           status: 'draft',
           values: {},
@@ -732,20 +865,22 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
     const created: LegalAct = {
       id: `act-${Date.now()}`,
-      reference: `ACT-2026-${num}`,
-      title: 'Nouvel acte juridique',
-      category: 'Contrats & Autre',
+      reference: fromTemplate ? `${fromTemplate.referenceCode}-${num}` : `ACT-2026-${num}`,
+      title: fromTemplate ? fromTemplate.title : 'Nouvel acte juridique',
+      category: fromTemplate?.category || fallbackCategory,
       client: 'Client à renseigner',
-      caseRef: cases[0]?.reference || 'DOS-2026-001',
+      caseRef: fromTemplate ? `Formulaire ${fromTemplate.referenceCode}` : cases[0]?.reference || 'DOS-2026-001',
       status: 'Brouillon',
       updatedAt: todayIso,
-      content: `ACTE JURIDIQUE — RÉF. ACT-2026-${num}\n\nEntre les soussignés / À l'attention de :\n\nEXPOSÉ DES FAITS :\n\nDISPOSITIF :\n\nFait le ${formatDateFr(todayIso)}.`,
+      content: fromTemplate
+        ? fromTemplate.body
+        : `ACTE JURIDIQUE — RÉF. ACT-2026-${num}\n\nEntre les soussignés / À l'attention de :\n\nEXPOSÉ DES FAITS :\n\nDISPOSITIF :\n\nFait le ${formatDateFr(todayIso)}.`,
     };
     setLocalActs((prev) => [created, ...prev]);
     setSelectedActId(created.id);
     setSection('acts');
     setActViewMode('edit');
-    notify('Nouvel acte enregistré localement.');
+    notify(fromTemplate ? `Acte créé depuis « ${fromTemplate.title} ».` : 'Nouvel acte enregistré localement.');
   };
 
   const handleEditActField = (
@@ -1879,7 +2014,7 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     className="mt-2 text-[11px] font-semibold text-[#1e3a8a] hover:underline inline-flex items-center gap-1"
                   >
                     <RefreshCw className={`h-3 w-3 ${isUpdatingOffline ? 'animate-spin' : ''}`} />
-                    <span>{isUpdatingOffline ? 'Mise à jour...' : `Actualiser le cache (${OFFLINE_CACHE_VERSION})`}</span>
+                    <span>{isUpdatingOffline ? 'Mise à jour...' : `Mettre à jour (${OFFLINE_CACHE_VERSION})`}</span>
                   </button>
                 </div>
               </div>
@@ -2047,20 +2182,39 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
 
                   <select
                     value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    onChange={(e) => {
+                      setCategoryFilter(e.target.value);
+                      setCatFormSearch('');
+                    }}
                     aria-label="Filtrer par catégorie"
                     className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-[#1e3a8a]"
                   >
-                    <option value="Toutes">Toutes catégories</option>
-                    {JURIACT_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
+                    <option value="Toutes">Toutes catégories ({displayedActs.length} actes · {allAvailableTemplates.length} form.)</option>
+                    {allCategoryOptions.map((cat) => {
+                      const actCount = actCategoryCounts.get(cat) || 0;
+                      const formCount = formCategoryCounts.get(cat) || 0;
+                      return (
+                        <option key={cat} value={cat}>
+                          {cat} ({actCount} acte{actCount > 1 ? 's' : ''} · {formCount} form.)
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowActCategoriesPanel((prev) => !prev)}
+                    className={`border px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      showActCategoriesPanel
+                        ? 'bg-[#1e3a8a] border-[#1e3a8a] text-white'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>Catégories &amp; Formulaires</span>
+                  </button>
                   {firebaseUser && customLocalActs.length > 0 && (
                     <button
                       type="button"
@@ -2093,6 +2247,178 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                 </div>
               </div>
 
+              {/* Catégories d'actes créées avec les formulaires */}
+              {showActCategoriesPanel && (
+                <div className="no-print bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-bold text-slate-900">
+                        Catégories d’actes &amp; Formulaires associés
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Cliquez sur une catégorie pour filtrer les actes ou utiliser directement ses formulaires OHADA et modèles standards.
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = newActCategoryName.trim();
+                        if (!trimmed) return;
+                        handleAddCustomCategory(trimmed);
+                        setCategoryFilter(trimmed);
+                        setNewActCategoryName('');
+                      }}
+                      className="flex items-center gap-1.5 shrink-0"
+                    >
+                      <input
+                        type="text"
+                        value={newActCategoryName}
+                        onChange={(e) => setNewActCategoryName(e.target.value)}
+                        placeholder="Créer une catégorie d'actes..."
+                        className="bg-[#f8fafc] border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1e3a8a] w-48"
+                      />
+                      <button
+                        type="submit"
+                        className="bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Créer</span>
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoryFilter('Toutes');
+                        setCatFormSearch('');
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                        categoryFilter === 'Toutes'
+                          ? 'bg-[#1e3a8a] border-[#1e3a8a] text-white'
+                          : 'bg-[#f8fafc] border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Toutes ({displayedActs.length} actes · {allAvailableTemplates.length} form.)
+                    </button>
+                    {allCategoryOptions.map((cat) => {
+                      const actCount = actCategoryCounts.get(cat) || 0;
+                      const formCount = formCategoryCounts.get(cat) || 0;
+                      if (actCount === 0 && formCount === 0 && !customCategories.includes(cat)) return null;
+                      const active = categoryFilter === cat;
+                      const isOhada =
+                        cat === 'Sociétés commerciales & GIE (OHADA)' ||
+                        (OHADA_ACT_CATEGORIES as readonly string[]).includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => {
+                            setCategoryFilter(cat);
+                            setCatFormSearch('');
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#1e3a8a] border-[#1e3a8a] text-white'
+                              : isOhada
+                                ? 'bg-blue-50/70 border-blue-200 text-[#1e3a8a] hover:bg-blue-100'
+                                : 'bg-[#f8fafc] border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {cat}{' '}
+                          <span className="font-mono text-[11px] opacity-80">
+                            ({actCount} · {formCount} form.)
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {categoryFilter !== 'Toutes' && (
+                    <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="text-xs font-semibold text-slate-800">
+                          Formulaires de la catégorie « {categoryFilter} » ({formsForActiveCategory.length})
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="search"
+                            value={catFormSearch}
+                            onChange={(e) => setCatFormSearch(e.target.value)}
+                            placeholder="Filtrer les formulaires..."
+                            className="bg-[#f8fafc] border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1e3a8a] w-48"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBuilderPreselect({ category: categoryFilter, templateId: null });
+                              setSection('builder');
+                            }}
+                            className="text-xs font-semibold text-[#1e3a8a] hover:underline whitespace-nowrap"
+                          >
+                            Tout ouvrir dans Construction →
+                          </button>
+                        </div>
+                      </div>
+
+                      {formsForActiveCategory.length === 0 ? (
+                        <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                          <span>Aucun formulaire prédéfini dans cette catégorie.</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCreateAct()}
+                            className="text-[#1e3a8a] font-semibold hover:underline"
+                          >
+                            + Créer un acte dans « {categoryFilter} »
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
+                          {formsForActiveCategory.slice(0, 24).map((tpl) => (
+                            <div
+                              key={tpl.id}
+                              className="p-2.5 rounded-lg border border-slate-200 bg-[#f8fafc] flex flex-col justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-mono text-[#1e3a8a] truncate">
+                                  {tpl.referenceCode}
+                                </div>
+                                <div className="text-xs font-semibold text-slate-900 line-clamp-2">
+                                  {tpl.title}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBuilderPreselect({
+                                      category: categoryFilter,
+                                      templateId: tpl.id,
+                                    });
+                                    setSection('builder');
+                                  }}
+                                  className="flex-1 bg-[#1e3a8a] hover:bg-[#172e6e] text-white px-2 py-1 rounded text-[11px] font-semibold whitespace-nowrap"
+                                >
+                                  Remplir
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCreateAct(tpl)}
+                                  className="border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap"
+                                >
+                                  + Acte
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 {/* Master List */}
                 <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden max-h-[78vh] overflow-y-auto">
@@ -2107,9 +2433,26 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                       <p className="text-sm text-slate-500">
                         {isSyncing || isLoadingCompiled
                           ? 'Chargement des actes...'
-                          : 'Aucun acte ne correspond à ce filtre.'}
+                          : categoryFilter !== 'Toutes'
+                            ? `Aucun acte créé dans « ${categoryFilter} » pour le moment.`
+                            : 'Aucun acte ne correspond à ce filtre.'}
                       </p>
                       <div className="flex flex-wrap items-center justify-center gap-2">
+                        {categoryFilter !== 'Toutes' && formsForActiveCategory.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBuilderPreselect({
+                                category: categoryFilter,
+                                templateId: formsForActiveCategory[0].id,
+                              });
+                              setSection('builder');
+                            }}
+                            className="border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#1e3a8a] px-3.5 py-2 rounded-lg text-xs font-semibold"
+                          >
+                            Remplir un formulaire ({formsForActiveCategory.length})
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => mdImportRef.current?.click()}
@@ -2338,11 +2681,15 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                             </label>
                             <select
                               disabled={selectedAct.isLockedFinal}
-                              value={normalizeCategory(selectedAct.category)}
+                              value={
+                                customCategories.includes(selectedAct.category)
+                                  ? selectedAct.category
+                                  : normalizeCategory(selectedAct.category)
+                              }
                               onChange={(e) => handleEditActField(selectedAct.id, { category: e.target.value })}
                               className="w-full bg-[#f8fafc] disabled:opacity-75 border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#1e3a8a]"
                             >
-                              {JURIACT_CATEGORIES.map((cat) => (
+                              {allCategoryOptions.map((cat) => (
                                 <option key={cat} value={cat}>
                                   {cat}
                                 </option>
@@ -3020,6 +3367,11 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
               onInstantiateAct={handleInstantiateActFromBuilder}
               onNotify={notify}
               onOpenGuide={() => setSection('guide')}
+              customCategories={customCategories}
+              onAddCustomCategory={handleAddCustomCategory}
+              preselectedCategory={builderPreselect.category}
+              preselectedTemplateId={builderPreselect.templateId}
+              onClearPreselection={() => setBuilderPreselect({})}
             />
           )}
 
@@ -3069,8 +3421,8 @@ export default function JurisActeApp({ onOpenStudio }: { onOpenStudio: () => voi
                     <RefreshCw className={`h-4 w-4 ${isUpdatingOffline ? 'animate-spin' : ''}`} />
                     <span>
                       {isUpdatingOffline
-                        ? 'Mise à jour...'
-                        : `Actualiser le cache hors-ligne (${OFFLINE_CACHE_VERSION})`}
+                        ? 'Mise à jour en cours...'
+                        : `Mettre à jour la version hors-ligne (${OFFLINE_CACHE_VERSION})`}
                     </span>
                   </button>
                 </div>
